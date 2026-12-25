@@ -9,6 +9,7 @@ import { formatBusinessTime } from '@/lib/tz';
 import type { SanadRuntime } from '../sanad/config';
 import { dogfoodMode } from '../sanad/dogfood';
 import { conversationIdFor } from '../sanad/funnel/ids';
+import { customerTrack } from '../sanad/funnel/guided-state';
 import type { FunnelTurnDeps } from '../sanad/funnel/runner';
 import { activationEligibility } from '../sanad/gateway/action-rules';
 import { parseGatewaySessions } from '../sanad/gateway/config';
@@ -68,7 +69,7 @@ export function paymentFindingAr(receipt: ReceiptFacts | null | undefined, match
 export async function checkSanadPayment(deps: PaymentCheckDeps, handoffId: string, entry: DocumentData, conversation: DocumentData): Promise<PaymentCheck> {
   const { db } = deps, env = deps.env ?? process.env, nowMs = deps.now(), convId = String(entry.convId);
   const chat = (await db.doc(`sanad_conversations/${convId}`).get()).data(), state = chat?.state, gatewayId = String(chat?.gateway?.conversationId ?? '');
-  const receipt = entry.receipt as ReceiptFacts | null | undefined, track = state?.profile?.track ?? null;
+  const receipt = entry.receipt as ReceiptFacts | null | undefined, track = customerTrack(state);
   const [{ config, valid }, sub] = await Promise.all([readSanadPlansWithStatus(db), subscriptionRef(db, convId).get()]);
   const paidBefore = await returningBuyerEligible(db, sub.data() as Subscription | undefined, gatewayId, nowMs);
   const plans = valid ? activePlans(config, false, paidBefore).filter(p => p.track === track && p.priceEgp !== null) : [];

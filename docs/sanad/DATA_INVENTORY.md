@@ -21,7 +21,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 
 | Collection | Emptied |
 |---|---|
-| `sanad_conversations` | profile, master, CV source, onboarding answers; retention resets the whole state |
+| `sanad_conversations` | profile, master, CV source, onboarding answers, the guided chat (name, age, address, study, past jobs and phone as they typed them); retention resets the whole state |
 | `sanad_files` | the private R2 object is deleted; metadata stays with status `purged` |
 | `sanad_handoffs` | `noteAr` |
 | `sanad_oauth_tokens` | the sealed refresh token and the email address; the status stays `revoked` |

@@ -1,6 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
+import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
@@ -75,21 +76,30 @@ export function initialConversation(input: {
   convId: string; transport: TransportId; numberHash: string; nowMs: number; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
   gateway?: { conversationId: string; session: string };
+  style?: FunnelState['style'];
 }): Conversation {
   return {
     transport: input.transport, numberHash: input.numberHash, subjectId: newSubjectId(), revokedSubjects: [],
-    state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic }), lease: null, seq: 0,
+    state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic, style: input.style }), lease: null, seq: 0,
     createdAtMs: input.nowMs, updatedAtMs: input.nowMs, purge: null,
     ...(input.transport === 'sim' && input.sim ? { sim: { ...input.sim, moderatorActive: true } } : {}),
     ...(input.gateway ? { gateway: input.gateway } : {}),
   };
+}
+/** `{ share: 0.5 }`: the part of the new customers who get the guided chat (#171). Missing: nobody, and no style is recorded. */
+export const SANAD_CHAT_CONFIG_DOC = 'sanad_config/chat';
+/** Drawn from the conversation's own id, so a retry of the first message lands on the same side. */
+export function chatStyle(convId: string, share: unknown): FunnelState['style'] {
+  if (typeof share !== 'number' || !(share >= 0 && share <= 1)) return undefined;
+  return createHash('sha256').update(`chat-style:${convId}`).digest().readUInt32BE(0) / 2 ** 32 < share ? 'guided' : 'classic';
 }
 export async function ensureConversation(db: Firestore, input: Parameters<typeof initialConversation>[0]): Promise<Conversation> {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if (snap.exists) return storedConversation(snap.data())!;
-    const doc = initialConversation(input);
+    const style = input.style ?? (input.transport === 'gateway' ? chatStyle(input.convId, (await tx.get(db.doc(SANAD_CHAT_CONFIG_DOC))).data()?.share) : undefined);
+    const doc = initialConversation({ ...input, style });
     tx.create(ref, doc); return doc;
   });
 }
@@ -171,6 +181,12 @@ export async function commitTurn(db: Firestore, input: {
       input.state.offerQuestion = shown?.atMs === offer.atMs && shown.inboundId === offer.inboundId && shown.index === offer.index ? shown
         // A question already on their screen keeps counting while a newer copy is on its way — unless this turn made a new offer.
         : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' || shown?.version !== offer.version ? offer : resentQuestion(offer, shown);
+    }
+    const guidedQ = input.state.guided?.question;
+    if (guidedQ && guidedQ.sentAtMs == null && !input.rotateSubject) {
+      const shown = doc.state.guided?.question;
+      if (shown?.version === guidedQ.version) input.state.guided!.question = shown.atMs === guidedQ.atMs && shown.inboundId === guidedQ.inboundId && shown.index === guidedQ.index
+        ? shown : resentQuestion(guidedQ, shown);
     }
     const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
     if (methods && asked && asked.sentAtMs == null && !input.rotateSubject) {
@@ -441,6 +457,7 @@ export async function commitTurn(db: Firestore, input: {
       if (patch['state.payment.menu'] && input.state.payment) input.state.payment.menu = patch['state.payment.menu'];
       if (patch['state.jobSearch.menu'] && input.state.jobSearch) input.state.jobSearch.menu = patch['state.jobSearch.menu'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
+      if (patch['state.guided.question'] && input.state.guided?.question) input.state.guided.question = { ...input.state.guided.question, ...patch['state.guided.question'] };
     });
     if (oldGrant?.data()?.status === 'connected') tx.update(oldGrant.ref,
       { status: 'revoke_pending', updatedAtMs: input.nowMs, reason: 'erasure' });
@@ -463,7 +480,7 @@ export async function commitTurn(db: Firestore, input: {
     if (handoffRef && !handoffExists) tx.create(handoffRef,
       { ...input.handoff, convId: input.convId, transport: doc.transport, status: 'pending' });
     input.events.forEach((event, eventIndex) => tx.create(db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).doc(),
-      { ...event, convId: input.convId, transport: doc.transport, turnSeq: doc.seq + 1, eventIndex }));
+      { ...event, convId: input.convId, transport: doc.transport, turnSeq: doc.seq + 1, eventIndex, ...(input.state.style ? { chat: input.state.style } : {}) }));
     return (!reminder || reminderAllowed) && (!input.digestDelayedId || delayedAllowed);
   });
 }

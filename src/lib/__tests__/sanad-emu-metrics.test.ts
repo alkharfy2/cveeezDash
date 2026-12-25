@@ -6,7 +6,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
 import { dayKey } from '../gateway/gateway-autosend';
-import { loadModelCompare, metricsView, MODEL_COMPARE_SINCE_MS } from '../sanad/metrics/view';
+import { CHAT_COMPARE_SINCE_MS, loadChatCompare, loadModelCompare, metricsView, MODEL_COMPARE_SINCE_MS } from '../sanad/metrics/view';
 
 const DAY = 86_400_000, nowMs = cairoAt('2026-11-26', '20:00'), SESSION = 'gw_cveeez_9b887060';
 async function main() {
@@ -188,6 +188,12 @@ async function main() {
     await said('m3', 'ai_answered', 5, { by: 'gemini-paid' }); await said('m3', 'activated', 20); await said('m4', 'ai_answered', 1, { by: 'anthropic' }, { test: true }); await said('m5', 'ai_answered', 1);
     assert.deepEqual(await loadModelCompare(db, 'live'), { sinceMs: MODEL_COMPARE_SINCE_MS, firstSale: { by: 'anthropic', atMs: MODEL_COMPARE_SINCE_MS + 9 * 60_000 }, truncated: false, models: [
       { by: 'anthropic', customers: 1, answers: 1, dropped: 0, toPay: 1, paid: 1 }, { by: 'gemini-paid', customers: 2, answers: 4, dropped: 1, toPay: 0, paid: 1 }] });
+    // The two conversations side by side (#171): an event without a style is an older customer and counts for neither.
+    const chat = (convId: string, style: string | null, names: string[], marker = {}) => Promise.all(names.map((name, i) =>
+      db.doc(`sanad_funnel_events/${convId}_${i}`).set({ convId, name, atMs: CHAT_COMPARE_SINCE_MS + i, transport: 'gateway', ...(style ? { chat: style } : {}), ...marker })));
+    await chat('s1', 'guided', ['started', 'jobs_listed', 'jobs_listed', 'payment_method_sent', 'activated']); await chat('s2', 'guided', ['started']);
+    await chat('s3', 'classic', ['started', 'jobs_listed', 'preview_shown']); await chat('s4', null, ['started', 'activated']); await chat('s5', 'guided', ['started', 'activated'], { transport: 'sim' });
+    assert.deepEqual(await loadChatCompare(db, 'live'), { truncated: false, styles: [{ style: 'guided', customers: 2, jobs: 1, toPay: 1, paid: 1 }, { style: 'classic', customers: 1, jobs: 1, toPay: 0, paid: 0 }] });
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
   } finally { mock.restoreAll(); await deleteApp(app); }
 }

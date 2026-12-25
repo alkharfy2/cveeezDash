@@ -19,5 +19,6 @@ export function deliverTestQuestions(result: StepResult, input: FunnelInput): vo
     if (patch['state.jobSearch.menu'] && result.state.jobSearch) result.state.jobSearch.menu = patch['state.jobSearch.menu'];
     if (patch['state.processingNotice']) result.state.processingNotice = patch['state.processingNotice'];
     if (patch['state.onboarding.question'] && result.state.onboarding) result.state.onboarding.question = patch['state.onboarding.question'];
+    if (patch['state.guided.question'] && result.state.guided?.question) result.state.guided.question = { ...result.state.guided.question, ...patch['state.guided.question'] };
   });
 }

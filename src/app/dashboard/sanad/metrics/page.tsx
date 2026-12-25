@@ -139,6 +139,16 @@ export default function SanadMetricsPage() {
           <p>{data.modelCompare.firstSale ? <>أول بيعة: <strong>{providerLabels[data.modelCompare.firstSale.by] ?? data.modelCompare.firstSale.by}</strong> يوم {new Date(data.modelCompare.firstSale.atMs).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo' })}</> : 'لسه مفيش بيعة من ساعة ما المقارنة بدأت.'}</p>
           <p className="text-xs text-muted-foreground">كل عميل بيرد عليه موديل واحد من الأول للآخر، والتقسيم نص ونص. بيعة واحدة ممكن تبقى صدفة؛ الحكم على نسبة اللي وصلوا للدفع لما كل موديل يرد على 100 عميل على الأقل.</p>
         </CardContent></Card>}
+        {data.chatCompare?.styles.some(m => m.customers > 0) && <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>المقارنة بين أسلوبين للمحادثة</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          <PartialNote truncated={data.chatCompare.truncated} />
+          <div className="overflow-x-auto"><table className="w-full text-right">
+            <thead className="text-muted-foreground"><tr>{['الأسلوب', 'عملاء جداد', 'شافوا وظايف', 'وصلوا لبيانات الدفع', 'دفعوا'].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
+            <tbody>{data.chatCompare.styles.map(m => <tr key={m.style} className="border-t">
+              <td className="p-2 font-medium">{m.style === 'guided' ? 'الجديد: سؤال سؤال' : 'القديم'}</td><td className="p-2">{m.customers}</td>
+              {[m.jobs, m.toPay, m.paid].map((n, i) => <td key={i} className="p-2">{n} ({pct(m.customers ? n / m.customers : null)})</td>)}</tr>)}</tbody>
+          </table></div>
+          <p className="text-xs text-muted-foreground">كل عميل جديد بيمشي على أسلوب واحد من الأول للآخر. احكم لما كل أسلوب يوصل لـ100 عميل على الأقل.</p>
+        </CardContent></Card>}
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           <PartialNote truncated={data.o7.truncated} />
           <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">

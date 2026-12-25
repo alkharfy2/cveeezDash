@@ -81,6 +81,8 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   // K1: a killed customer holds no vacancy slot another customer could use.
   const kills = await getAll(subscriptions.map(s => customerKillRef(db, s.convId)));
   const profiles: AllocationProfile[] = [];
+  /** The job they chose in the guided chat (#171), once the way to apply for it was sent: it is not one of the jobs they pay for. */
+  const hasAlready = new Map<string, string>();
   for (let i = 0; i < subscriptions.length; i++) {
     if (kills[i].data()?.killed === true) continue;
     const { convId, sub } = subscriptions[i], state = conversations[i].data()?.state as FunnelState | undefined;
@@ -88,6 +90,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || erasureActive(state)) continue;
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;
+    if (state.guided?.routeSent && state.guided.chosen) hasAlready.set(convId, state.guided.chosen.vacancyId);
     profiles.push({ convId, scope: sub.test === true ? 'test' : 'live', profile,
       emailAllowed: state.applyConsent?.decision === 'granted' && customerGmailConnected(conversations[i].data(), grants[i].data()),
       dayRemaining: 0, blockedEmployerRoles: new Set() });
@@ -157,7 +160,8 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
       const vacancy = (ledgers[n].data() as VacancyLedger | undefined) ?? { holders: {} };
       const employer = pruneEmployer(employers[n]!.data, nowMs);
       slotsLeft[scope] = Math.max(0, config.perVacancy - Object.keys(vacancy.holders).length);
-      heldBy[scope] = [...Object.values(vacancy.holders).map(h => h.convId), ...finals.filter(p => p.scope === scope).map(p => p.convId)];
+      heldBy[scope] = [...Object.values(vacancy.holders).map(h => h.convId), ...finals.filter(p => p.scope === scope).map(p => p.convId),
+        ...ranked.filter(p => p.scope === scope && hasAlready.get(p.convId) === job.vacancyId).map(p => p.convId)];
       const key: EmployerRole = `${canonicalEmployerId}|${job.roleId}`;
       backstopLeft[scope][key] = Math.max(0, config.perEmployerRole30d - (employer.roles[job.roleId] ?? []).length);
       for (const p of profiles.filter(p => p.scope === scope)) {
