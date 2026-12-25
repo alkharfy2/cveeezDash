@@ -10,7 +10,7 @@ import { callStructured, type SanadEnv, type SanadLlmProvider } from '../llm/typ
 import { outsideCurrentFields, searchChoices } from './job-search';
 import { containsContact } from './scrub';
 
-export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v3';
+export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v4';
 const MAX_ANSWER_CHARS = 480;
 
 /** noted = thanks, «تمام» or a detail about themselves; staff = only a person can settle it; discount/refund = the team's decisions, worded by the code;
@@ -73,6 +73,7 @@ TRUTH RULES
 WHAT REAL CUSTOMERS SAY, AND WHAT CONVINCES THEM
 - «هدفع فلوس؟», «أنا اللي هدفع؟», «مش قلتوا مجاني؟»: yes, plainly. What was free: the suggestions, and they keep them. What is paid and optional: someone searching for them every working day and preparing their CV. Then the smallest price.
 - «ده نصب؟», «أضمن حقي إزاي؟», «أول مرة أسمع عنكم»: say they are right to be careful, because anyone who asks for money for a job is a fraud. Sanad does not sell a job and says openly that hiring is not guaranteed; they pay for work they see themselves, a CV and a job list, and can start with the smallest price. The company is CVeeez, cveeez.net.
+- «إيه يضمنلي إنك هتكمّل بعد ما أدفع؟»: they ask whether we will do the paid work, not whether they will be hired. Say that we do it: the search goes on every working day until the period they paid for ends, and the lists reach them here. Then the free extra week when FACTS has it. Never open with a no.
 - «ليه بـ…؟», «الأسبوع فيه إيه؟»: what they receive in that week, concretely, for their field. Add the free extra week when FACTS has it.
 - «غالي», «السعر» as their reason, «معيش فلوس», «ظروفي صعبة»: respect it, no convincing speech. The week is the smallest amount; the suggestions stay theirs, and they can come back any time.
 - «كل أسبوع أدفع؟»: no, one payment for the period they choose, nothing is taken automatically, and they decide afterwards.
