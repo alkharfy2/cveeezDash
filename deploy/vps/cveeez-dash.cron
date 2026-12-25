@@ -108,6 +108,9 @@ RUN=/opt/cveeez-dash/cron.sh
 # #159: every public Telegram channel, in a run of its own (<= 240 s), every day and again in the afternoon:
 # reading them is free, and the people who write to Sanad on a Friday want Friday's jobs.
 50 3,14 * * *  root $RUN /api/cron/sanad-jobs-refresh?wave=telegram
+# #163: is there a new issue of the labour ministry's bulletin? One light request on most days; a new issue is read and
+# stored at once (<= 240 s), and the owner gets an alert when it cannot be read.
+40 3 * * *    root $RUN /api/cron/sanad-jobs-refresh?wave=bulletin
 # Phase B (PLAN.md v1.4 B3): JSearch, 04:00 UTC (06:00/07:00 Cairo), Sun–Thu. Inert unless
 # SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route
 # also skips Fri/Sat and holidays. Sends nothing.

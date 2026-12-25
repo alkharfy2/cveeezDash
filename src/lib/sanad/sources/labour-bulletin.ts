@@ -1,3 +1,4 @@
+import { normalizeText } from '@/lib/funnel/arabic';
 import { openPdf } from '../cv/pdf-gate';
 import { resolvePlace } from '../jobs/places';
 import type { RawPosting } from './types';
@@ -8,11 +9,46 @@ import type { RawPosting } from './types';
  * code from the position of each word: no model, no cost, and no number that is not in the file.
  */
 export interface BulletinIssue { number: number; url: string; postedAtMs: number; validThroughMs: number }
-/** One issue, on trial (owner, 2026-12-25). The ministry's page lists it as «العدد 38 تقديم شهر ديسمبر». */
-export const BULLETIN_ISSUE: BulletinIssue = {
-  number: 38, url: `https://www.labour.gov.eg/media/nl3hdxkf/${encodeURIComponent('العدد-38-1.pdf')}`,
-  postedAtMs: Date.parse('2026-12-01T12:00:00Z'), validThroughMs: Date.parse('2026-12-31T21:59:59Z'),
-};
+
+/** The page where the ministry puts up every publication it has, one tab for each (#163). */
+export const BULLETIN_LIST_URL = `https://www.labour.gov.eg/ar/${encodeURIComponent('الإصدارات')}/`;
+const SECTION = 'النشرة القومية للتشغيل';
+export interface ListedIssue { title: string; url: string; number: number | null }
+const plainText = (html: string) => html.replace(/&#(?:x([\da-f]{1,6})|(\d{1,7}));/giu, (_, hex, dec) => String.fromCodePoint(Math.min(0x10ffff, hex ? parseInt(hex, 16) : Number(dec))))
+  .replace(/&quot;/gu, '"').replace(/&amp;/gu, '&').replace(/\s+/gu, ' ').trim();
+const issueNumber = (text: string): number | null => { const n = /العدد[\s_-]*(\d{1,3})(?!\d)/u.exec(normalizeText(text))?.[1]; return n ? Number(n) : null; };
+
+/** The files under the bulletin's own tab, in the page's order. Null when the page is not laid out as we know it: never a guess from another tab. */
+export function listedIssues(html: string): ListedIssue[] | null {
+  const tabs = [...html.matchAll(/<li id="\d+"[^>]*>([^<]*)<\/li>/gu)].map(tab => plainText(tab[1])), panes = html.split('class="law-pane"').slice(1);
+  const at = tabs.indexOf(SECTION);
+  if (at < 0 || panes.length <= at) return null;
+  const found = new Map<string, ListedIssue>();
+  for (const [tag] of panes[at].matchAll(/<a\b[^>]*>/gu)) {
+    const attribute = (name: string) => plainText(new RegExp(`\\s${name}="([^"]*)"`, 'u').exec(tag)?.[1] ?? '');
+    const href = attribute('href'), title = attribute('title');
+    // Whatever kind of file it is: one that is no PDF is reported, not passed over.
+    if (!/^\/media\/[^?#]+\.\w{2,5}$/u.test(href)) continue;
+    const url = new URL(href, BULLETIN_LIST_URL).href;
+    found.set(url, { title, url, number: issueNumber(title) ?? issueNumber(href) });
+  }
+  return found.size ? [...found.values()] : null;
+}
+
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يوني[وه]', 'يولي[وه]', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر'];
+const MONTH_RE = new RegExp(`(?<!\\p{L})[ولب]?(?:${MONTHS.map(month => `(${month})`).join('|')})(?!\\p{L})`, 'gu');
+const endOfMonth = (year: number, month: number) => Date.UTC(year, month + 1, 0, 21, 59, 59);
+/** Its last day to apply: the end of the last month its title names («تقديم شهر ديسمبر»). Inside, issue 38 still says November, so the title decides.
+ * Without a year: the nearest such month to `aroundMs`. Null when the title names no month. */
+export function titleDeadline(title: string, aroundMs: number): number | null {
+  const text = normalizeText(title), named = [...text.matchAll(MONTH_RE)].at(-1);
+  if (!named) return null;
+  const month = named.slice(1).findIndex(Boolean), stated = [...text.matchAll(/(?<!\d)20\d\d(?!\d)/gu)].at(-1)?.[0], year = new Date(aroundMs).getUTCFullYear();
+  return stated ? endOfMonth(Number(stated), month)
+    : [year - 1, year, year + 1].map(y => endOfMonth(y, month)).sort((a, b) => Math.abs(a - aroundMs) - Math.abs(b - aroundMs))[0];
+}
+/** Every issue seen went up inside the month it was for. */
+export const uploadDeadline = (uploadedMs: number): number => { const d = new Date(uploadedMs); return endOfMonth(d.getUTCFullYear(), d.getUTCMonth()); };
 export interface BulletinJob { title: string; note: string; count: number }
 export interface BulletinPage { page: number; employer: string; jobs: BulletinJob[]; conditions: string[]; address: string; contacts: string[] }
 export type BulletinSkip = 'not_a_company' | 'unreadable' | 'interviews_dated';
@@ -75,12 +111,23 @@ function linesOf(words: readonly BulletinWord[]): Line[] {
 }
 const byRow = (a: Line, b: Line) => a.y - b.y || b.x1 - a.x1;
 
+const ISSUE_FOOTER = /العدد (\d{1,3})(?!\d)/u;
+/** The number most of its pages carry at the foot, for an issue whose title and file name have none. */
+export function printedNumber(sheets: readonly BulletinSheet[]): number | null {
+  const votes = new Map<number, number>();
+  for (const sheet of sheets) {
+    const n = linesOf(sheet.words ?? []).filter(line => line.y > sheet.height * 0.93).map(line => ISSUE_FOOTER.exec(line.text)?.[1]).find(Boolean);
+    if (n) votes.set(Number(n), (votes.get(Number(n)) ?? 0) + 1);
+  }
+  return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
 /** A page is read in full or not at all: every number has its job and every job its number. */
-export function readBulletin(sheets: readonly BulletinSheet[], issue: number): { pages: BulletinPage[]; skipped: { page: number; why: BulletinSkip }[] } {
+export function readBulletin(sheets: readonly BulletinSheet[]): { pages: BulletinPage[]; skipped: { page: number; why: BulletinSkip }[] } {
   const pages: BulletinPage[] = [], skipped: { page: number; why: BulletinSkip }[] = [];
   sheets.forEach((sheet, index) => {
     const page = index + 1, all = linesOf(sheet.words ?? []), skip = (why: BulletinSkip) => void skipped.push({ page, why });
-    if (!all.some(line => line.y > sheet.height * 0.93 && line.text.includes(`العدد ${issue}`))) return skip('unreadable');
+    if (!all.some(line => line.y > sheet.height * 0.93 && ISSUE_FOOTER.test(line.text))) return skip('unreadable');
     const { width, height } = sheet, lines = all.filter(line => line.y < height * 0.93 && !/^(?:إعادة نشر|الشروط والمزايا)$/u.test(line.text));
     const footer = lines.filter(line => line.y > height * 0.86).sort(byRow);
     const firstCondition = Math.min(...lines.filter(line => line.text.startsWith('•')).map(line => line.y - line.height / 2));

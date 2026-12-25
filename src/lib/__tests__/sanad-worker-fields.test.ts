@@ -20,6 +20,10 @@ for (const [title, role] of [
   ['ممرضة', null], ['مدرس', null], ['صيدلي', null],
   // The labour ministry's own names for them (#160).
   ['مشغل إنتاج', 'trd_production'], ['فني تجميع', 'trd_production'], ['عامل جودة', 'trd_quality'], ['عامل فرز', 'trd_quality'], ['فني أول كهرباء', 'trd_electrician'], ['فني أول تكييف', 'trd_hvac'],
+  // Sewing (#164), in the bulletin's words and in others'.
+  ['عامل خياطة', 'trd_sewing'], ['مساعد خياط', 'trd_sewing'], ['مشرف خياطة', 'trd_sewing'], ['فني ماكينة خياطة أوفر', 'trd_sewing'], ['عامل حياكة جوكر', 'trd_sewing'], ['عامل أوفر', 'trd_sewing'], ['عامل أورلية', 'trd_sewing'],
+  ['عامل مكواة', 'trd_sewing'], ['مشغل ماكينة خياطة', 'trd_sewing'], ['ترزي حريمي', 'trd_sewing'], ['Tailor', 'trd_sewing'], ['فني صيانة ماكينات خياطة', 'trd_mechanic'], ['مراقب جودة خياطة', 'trd_quality'],
+  ['مندوب مبيعات ماكينات خياطة', 'sales_rep'], ['Tailor Made Travel Consultant', null], ['بائع ملابس', 'sales_retail'], ['عامل نسيج', null],
   ['عامل صيانة', 'trd_mechanic'], ['عامل مكابس', 'trd_operator'], ['فني لحامات', 'trd_welder'], ['أمين مستودع', 'scm_warehouse'], ['موظف استلام', 'scm_worker'], ['مهندس ميكاترونيكس', 'eng_automation'],
 ] as const) assert.equal(classifyRole(title), role, title);
 // A word of an ordinary sentence names no job.
@@ -28,11 +32,15 @@ for (const text of ['الإشراف على نظافة الصالات والتأ�
 for (const [said, track, role] of [
   ['عايز شغل أمن', 'security', 'sec_guard'], ['اشراف امني', 'security', 'sec_supervisor'], ['شغل سواق خاص في القاهرة', 'driving', 'drv_driver'], ['دليفري', 'driving', 'drv_delivery'], ['ونش شوكة', 'driving', 'drv_heavy'],
   ['مطاعم', 'hospitality', null], ['مدير مطعم', 'hospitality', null], ['مطاعم وكاشير', 'hospitality', null], ['سواقة وتوصيل في الجيزة', 'driving', null], ['فنيين وعمال إنتاج', 'trades', null],
-  ['عامل نظافة', 'services', 'srv_cleaner'], ['بوفيه', 'services', 'srv_office_boy'], ['تعبئة وتغليف', 'trades', 'trd_production'], ['فني كهرباء', 'trades', 'trd_electrician'], ['عمال مخازن', 'supply_chain', 'scm_worker'],
+  ['عامل نظافة', 'services', 'srv_cleaner'], ['بوفيه', 'services', 'srv_office_boy'], ['تعبئة وتغليف', 'trades', 'trd_production'], ['فني كهرباء', 'trades', 'trd_electrician'],
+  ['خياطة', 'trades', 'trd_sewing'], ['صنيعي سنجر', 'trades', 'trd_sewing'], ['انا بعرف اشتغل على مكنه خياطه', 'trades', 'trd_sewing'], ['في ملابس الجاهزه', 'trades', 'trd_sewing'], ['مصنع ملابس', 'trades', 'trd_sewing'],
+  ['بدور على مجال مكواه او مصنع', 'trades', 'trd_sewing'], ['وجوده مراحل فى مصنع ملابس', 'trades', 'trd_quality'], ['عمال مخازن', 'supply_chain', 'scm_worker'],
 ] as const) { assert.deepEqual(searchChoices(said).field, { track, roleId: role }, said); assert.equal(outsideCurrentFields(said), false, said); }
-for (const said of ['تمريض', 'مدرس', 'صيدلي', 'محامي', 'جليسة اطفال', 'مشرفة باص مدرسة', 'فني جبس بورد', 'نقاش', 'سنجر', 'خياطة']) {
+for (const said of ['تمريض', 'مدرس', 'صيدلي', 'محامي', 'جليسة اطفال', 'مشرفة باص مدرسة', 'فني جبس بورد', 'نقاش', 'غزل ونسيج']) {
   assert.equal(searchChoices(said).field, undefined, said); assert.equal(outsideCurrentFields(said), true, said);
 }
+// A shop or a factory: neither guessed nor refused.
+assert.deepEqual([searchChoices('مجال الملابس').field, outsideCurrentFields('مجال الملابس')], [undefined, false]);
 assert.ok(!searchChoices('مش شرط سواق').field); assert.deepEqual(ruledOut('مش عايز أمن')?.tracks, ['security']);
 
 // The named craft and what sits next to it; the whole field only when that is what they wrote.
@@ -41,21 +49,21 @@ for (const track of WORKER_TRACKS) assert.ok(chosenRoles({ track, roleId: null }
 {
   const now = Date.parse('2026-12-24T09:00:00Z'), cairo = { governorate: 'cairo', metro: 'greater_cairo' } as const;
   const job = (id: string, title: string) => matchJobFromVacancy(id, { title, eligible: true, earliestMs: now - 3_600_000, ...cairo });
-  const jobs = [job('driver', 'سائق ملاكي'), job('rider', 'مندوب توصيل'), job('guard', 'فرد أمن'), job('plumber', 'سباك'), job('maker', 'عمال إنتاج')];
+  const jobs = [job('driver', 'سائق ملاكي'), job('rider', 'مندوب توصيل'), job('guard', 'فرد أمن'), job('plumber', 'سباك'), job('maker', 'عمال إنتاج'), job('tailor', 'عامل خياطة')];
   const found = (said: string) => { const { field } = searchChoices(said); return nearbyJobs({ field: field!, place: cairo }, jobs, now, new Set()).map(j => j.vacancyId).sort(); };
   assert.deepEqual(found('سواق'), ['driver']); assert.deepEqual(found('سواقة وتوصيل'), ['driver', 'rider']); assert.deepEqual(found('أمن'), ['guard']);
-  assert.deepEqual(found('سباك'), ['plumber']); assert.deepEqual(found('فنيين وعمال إنتاج'), ['maker', 'plumber']);
+  assert.deepEqual(found('سباك'), ['plumber']); assert.deepEqual(found('فنيين وعمال إنتاج'), ['maker', 'plumber', 'tailor']); assert.deepEqual(found('خياطة'), ['tailor']);
 }
 
 // What the customer reads: every list of fields offers the five by name, and what is closed is named as closed.
-const line = 'أو اكتب: أمن، سواقة وتوصيل، مطاعم وكاشير، نظافة وبوفيه، فنيين وعمال إنتاج';
+const line = 'أو اكتب: أمن، سواقة وتوصيل، مطاعم وكاشير، نظافة وبوفيه، فنيين وعمال إنتاج، خياطة';
 for (const text of [copy.ASK_JOB_FIELD, copy.ASK_JOB_FIELD_LIST, copy.JOB_SEARCH_HELP, copy.TRY_ANOTHER_FIELD, copy.OUTSIDE_AGAIN, copy.PICK_FIELD, copy.PICK_FIELD_AGAIN, copy.PICK_FIELD_PRO, copy.ANOTHER_SEARCH]) assert.ok(text.includes(line), text);
 assert.ok(copy.OUTSIDE_AT_OFFER.includes('مشتريات ومخازن، أمن، سواقة وتوصيل')); assert.ok(!copy.OUTSIDE_AT_OFFER.includes('أو اكتب'));
 const other = copy.pickOtherFieldAr({ tracks: ['sales', 'driving'] });
 assert.ok(!other.includes('مبيعات') && !other.includes('سواقة') && other.includes('أو اكتب: أمن، مطاعم وكاشير') && other.includes('3️⃣'));
 const fact = copy.SALES_FACTS.find(one => one.startsWith('سند بيدوّر في المجالات دي بس'))!, [open, closed] = fact.split('أي مجال تاني');
-assert.ok(open.includes('سواقة وتوصيل') && !/سواقة|أمن|مطاعم/u.test(closed) && closed.includes('التمريض'));
-for (const name of ['أمن', 'سواقة وتوصيل', 'مطاعم وكاشير', 'نظافة وبوفيه', 'فنيين وعمال إنتاج']) assert.ok(WORKER_TRACKS.has(pickedField(name)!.track), name);
+assert.ok(open.includes('سواقة وتوصيل') && !/سواقة|أمن|مطاعم|خياط/u.test(closed) && open.includes('خياطة') && closed.includes('التمريض') && closed.includes('النسيج'));
+for (const name of ['أمن', 'سواقة وتوصيل', 'مطاعم وكاشير', 'نظافة وبوفيه', 'فنيين وعمال إنتاج', 'خياطة']) assert.ok(WORKER_TRACKS.has(pickedField(name)!.track), name);
 
 // The daily run: Arabic searches, no pair twice, and together with the core run inside the monthly quota (7 keys × 200).
 assert.equal(buildJSearchParams('sec_guard', 'greater_cairo', '3days').query, 'وظائف فرد امن في القاهرة');

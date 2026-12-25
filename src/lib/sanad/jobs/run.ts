@@ -7,7 +7,7 @@
  *
  * One run cannot do it all in its four minutes, so the crons split it into waves: `core` (the first fields' searches), `workers` (#146),
  * `areas` (#159: any job, town by town) and `telegram` (#159: every channel and the labour ministry's list, every day of the week). The manual button reads Telegram and `core`.
- * `indeed` (#162) runs every day too; `bulletin` (#160) is one issue on trial and has no cron line: it is started by hand.
+ * `indeed` (#162) and `bulletin` (#163, the labour ministry's: is there a new issue?) run every day too.
  */
 
 /** The whole run must finish well inside cron.sh's 600 s curl limit (review P14). */
@@ -98,7 +98,8 @@ export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadR
       const run = { db, nowMs: now, deadlineMs, holidays };
       const read = await (wave === 'indeed' ? collectIndeed(run) : collectBulletin({ ...run, publish: opts.publishPicture })).catch(() => ({ error: 'collection_failed' }));
       const other = { skipped: 'other_wave' }, result: SanadRunResult = { ok: true, ms: Date.now() - startedAt, telegram: other, jsearch: other, [wave]: read };
-      await saveCollectionRunReport(db, result, now, { wave });
+      // Most days nothing is new: the report of the last issue read stays.
+      if (!('nothingNew' in read)) await saveCollectionRunReport(db, result, now, { wave });
       return result;
     }
     const apiKeys = jsearchKeys(process.env);

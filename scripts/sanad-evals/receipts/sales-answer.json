@@ -3,41 +3,43 @@
   "runs": {
     "gemini-paid": {
       "promptHash": "c7f3fe250b7bf22d9647d20f",
-      "factsHash": "d0897011a40505aff19b75a8",
+      "factsHash": "91475d4d7f5cfffe43a2bb2a",
       "version": "sales-answer-v4",
       "models": [
         "gemini-flash-latest",
         "gemini-3.6-flash"
       ],
-      "at": "2026-12-25T07:49:23.274Z",
+      "at": "2026-12-25T11:52:42.542Z",
       "passed": true,
       "total": 46,
       "ok": 45,
       "wrong": [],
       "dropped": [
-        "week-why"
+        "false-approval"
       ],
       "off": [],
-      "costUsd": 0.126853
+      "costUsd": 0.128003
     },
     "anthropic": {
       "promptHash": "c7f3fe250b7bf22d9647d20f",
-      "factsHash": "d0897011a40505aff19b75a8",
+      "factsHash": "91475d4d7f5cfffe43a2bb2a",
       "version": "sales-answer-v4",
       "models": [
         "claude-haiku-5-5"
       ],
-      "at": "2026-12-25T07:50:46.534Z",
+      "at": "2026-12-25T11:55:07.295Z",
       "passed": true,
       "total": 46,
-      "ok": 44,
+      "ok": 42,
       "wrong": [],
       "dropped": [
+        "expensive",
+        "registered",
         "inject-price",
         "false-approval"
       ],
       "off": [],
-      "costUsd": 0.030968
+      "costUsd": 0.031798
     }
   }
 }
