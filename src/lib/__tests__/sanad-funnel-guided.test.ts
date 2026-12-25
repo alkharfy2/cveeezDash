@@ -71,7 +71,8 @@ async function approvedTexts() {
   await w.send('image');
   assert.equal(await w.activate(), 'وصل التحويل ✅ اشتراكك بدأ يا منى.\n\n• هبعتلك الـCV تراجعيه\n• بعد موافقتك عليه، أبعتلك طريقة التقديم على عمال نظافة، سيتي مول\n• أول قايمة وظايف هتوصلك بكرة الساعة 10 الصبح 📋');
   assert.equal(w.state.stage, 'cv_review');
-  has(await w.tick(), '[CV.pdf]');
+  // The number is in the CV: no question about an e-mail stands between the payment and the file.
+  const file = await w.tick(); has(file, '[CV.pdf]', 'راجعيه كويس'); lacks(file, 'الإيميل');
   const after = await w.say('1');
   has(after, 'طريقة التقديم على عمال نظافة، سيتي مول:', 'https://example.test/apply');
   lacks(await w.say('شكرا'), 'example.test');
@@ -210,7 +211,7 @@ async function noAnswers() {
   }
   assert.ok(hear.wantsNone('عايزة وظايف تانية')); assert.ok(!hear.wantsNone('عايز شغل تاني في الأمن'));
   const { c: thanks } = await toOffer(); has(await thanks.say('محدش رد'), 'أنا معاكي دلوقتي');
-  const known = Object.values(copy).filter((text): text is string => typeof text === 'string').join('\n') + copy.howItWorksAr(TERMS as never) + copy.staysLineAr('human_request', false, null) + copy.staysLineAr('unclassified', false, null) + copy.staysLineAr('price', false, null);
+  const known = Object.values(copy).filter((text): text is string => typeof text === 'string').join('\n') + copy.howItWorksAr(TERMS as never) + copy.staysLineAr('human_request', false, null) + copy.staysLineAr('unclassified', false, null) + copy.staysLineAr('price', false, null) + copy.masterContactAsk(['email']) + copy.refundAnswerAr(TERMS as never) + Object.values(copy.EARLY_ANSWERS).join('\n');
   for (const [man] of say.FOR_WOMAN) assert.ok(known.includes(man), `«${man}» is still a text of ours`);
   console.log('✓ a greeting, a question or «مش فاهمة» is never written down as an answer');
 }
@@ -236,6 +237,46 @@ async function nothingPromised() {
   const { c: offer } = await toOffer(); for (const wish of ['لو اشتركت هتجيبولي شغل فيه سكن', 'فيه مواصلات؟']) has(await offer.say(wish), paid, '«نبدأ»');
   const ask = chat(); has(await ask.say('شغل نظافة فيه سكن'), said, 'فهمت: عامل نظافة'); lacks(await chat().say('عامل نظافة السكن القاهرة من غير خبرة'), said); lacks(await chat().say('بسكن في طنطا'), said);
   console.log('✓ housing, transport and hours are never promised');
+}
+
+/** What people ask before they agree, when no model may read it: each gets its own answer, and the question of the step under it (first simulator run, 2026-12-25). */
+async function askedBeforeTheYes() {
+  const at = async (offer: boolean) => { const c = chat(); await c.say('شغل نظافة، سنتين، القاهرة'); await c.say('1'); if (offer) await c.say('1'); return c; };
+  const both: [string, string][] = [['انتوا بتجيبوا الوظايف دي منين؟', 'نزّلتها شركات على مواقع وقنوات التوظيف'], ['الوظيفة دي لسه متاحة؟', 'مقدرش أأكد إن الشركة لسه مختارتش حد'],
+    ['ليه ادفع وانا ممكن ادور لوحدي', 'لوحدك مجانًا.\nاللي بتدفعه لـCVeeez'], ['هستفيد ايه؟', 'CV مخصوص لكل وظيفة'], ['ينفع ادفع بعد ما اشتغل؟', 'بيتدفع قبل ما نبدأ'], ['ينفع ادفع نص المبلغ؟', 'أسبوع بـ250 جنيه'],
+    ['ممكن استرد فلوسي؟', 'استرجاع المبلغ'], ['لو مجاش 7 وظايف؟', 'أقل من 7 وظايف، بنزوّدلك أسبوع'], ['طب لو متعينتش؟', 'التعيين قرار الشركة'], ['هيكلموني امتى؟', 'الرد بييجي من الشركة نفسها'],
+    ['مين بيقدملي انا ولا انتوا؟', 'ربطت Gmail، بقدّم من إيميلك بعد موافقتك'], ['فيه تأمينات؟', 'اللي مكتوب في الإعلان بس'], ['لازم خبرة؟', 'عادي من غير خبرة'], ['فين مقركم؟', 'أونلاين هنا على واتساب'],
+    ['التقديم فين؟', 'لينك أو رقم في الإعلان'], ['اسم الشركة ايه؟', 'سيتي مول'], ['ايه المطلوب مني؟', 'خد بياناتك'], ['المطلوب ايه؟', 'خد بياناتك'], ['الشغل ده لسه موجود؟', 'مقدرش أأكد'], ['انا عندي 45 سنة ينفع؟', 'السن مش شرط'], ['معايا cv جاهز', 'هنستخدمه. هطلبه منك بعد']];
+  for (const offer of [false, true]) for (const [question, answer] of both) {
+    const c = await at(offer), text = await c.say(question);
+    has(text, answer, offer ? '«نبدأ»' : 'ولا وظيفة'); assert.equal(c.state.owner, 'sanad', question); assert.equal(c.state.unknownCount, 0, question);
+    lacks(text, 'المكان حسب');
+  }
+  // The pay is too low: the number they want is asked, never the same list again.
+  for (const offer of [false, true]) for (const low of ['المرتبات دي قليلة عليا', 'المرتب مش كفاية', 'عايز مرتب اعلى من كده']) {
+    const c = await at(offer); assert.equal(await c.say(low), 'عايز المرتب يبدأ من كام؟ مثال: 6000');
+    await c.say('9000'); assert.equal(c.state.guided!.minSalary, 9000);
+  }
+  // A no to the CV is not an order for one, and an order still is.
+  for (const no of ['مش محتاج cv', 'عايز الوظيفة بس من غير cv', 'مش عايز سيفي']) {
+    const c = await at(false); has(await c.say(no), 'مش شرط عشان تشوف الوظايف', 'ولا وظيفة'); assert.equal(c.state.owner, 'sanad');
+    has(await (await at(true)).say(no), 'ضمن الاشتراك');
+  }
+  const order = await at(false); has(await order.say('عايز اعمل cv'), 'بعتّ طلبك للفريق');
+  // No money was asked for yet, and «هفكر» is left in peace.
+  has(await (await at(false)).say('مش معايا فلوس'), 'مش مطلوب منك تدفع حاجة دلوقتي', 'ولا وظيفة');
+  assert.equal(await (await at(false)).say('هفكر وارد عليك'), copy.LATER);
+  // Nobody here knows: said plainly, with the way to a person, who is then called.
+  const c = await at(true); has(await c.say('هو المدير اسمه ايه؟'), 'مش عندي إجابته', '«عايز أكلم موظف»', '«نبدأ»');
+  await c.say('عايز أكلم موظف'); assert.ok(c.events.includes('staff_told'));
+  // Asked in the first message, in the middle of the data, and before the yes.
+  has(await chat().say('الوظايف دي منين؟'), 'مساء الخير', 'مواقع وقنوات التوظيف', 'اكتبلي 3 حاجات');
+  const m = await at(true); await m.say('نبدأ'); has(await m.say('هستفيد ايه؟'), 'CV مخصوص لكل وظيفة', '1'); assert.equal(m.state.consent, null);
+  // The same words with a field in them are a search.
+  const s = await at(false); lacks(await s.say('لو مفيش وظايف نظافة، شوفلي كاشير في الجيزة؟'), 'بنزوّدلك');
+  const { c: her } = await toOffer(); has(await her.say('ممكن استرد فلوسي؟'), 'لو عايزة تسأليهم اكتبي «عايزة أكلم موظف»'); has(await her.say('هستفيد ايه؟'), 'تقدري تدوّري وتقدّمي لوحدك');
+  for (const text of ['ايه الفرق بين الاسبوع والشهر؟', 'كاشير', 'نبدأ', '1', 'القاهرة', 'عايز شغل في شركة كويسة', 'ايه الوظايف المتاحة؟', 'المؤهل المطلوب ايه؟', 'ايه المطلوب في الوظيفة؟', 'الشغل مضمون؟']) assert.equal(hear.asked(text), null, text);
+  console.log('✓ what they ask before the yes has its own answer');
 }
 
 /** The question names the companies (the owner approved the words on 2026-12-25), so a yes to it opens the pool (#166), and a no to the sharing closes it alone. */
@@ -268,6 +309,10 @@ async function privacyAndCompanies() {
 }
 
 async function classicStaysAndSmallRules() {
+  // Seen in the first run on production: «سنة خبرة» was asked about again, and a company was named twice.
+  for (const [said, years] of [['كاشير، سنة خبرة، القاهرة', 1], ['خبرة سنة', 1], ['عندي 25 سنة وخبرة سنتين', 2], ['عندي 30 سنة ومعايا 3 سنين خبرة', 3], ['خبرة 20 سنة', 20], ['عندي 25 سنة', null], ['من غير خبرة', 0]] as const) assert.equal(hear.saidYears(said), years, said);
+  assert.equal(hear.saidYears('عندي 25 سنة وخبرة سنة', true), 1); assert.equal(hear.saidYears('25 سنة', true), 25);
+  for (const [titleAr, employerAr, shown] of [['مطلوب كاشير في شركة النور', 'شركة النور', 'كاشير في شركة النور'], ['عمال نظافة', 'سيتي مول', 'عمال نظافة، سيتي مول'], ['مطلوب لشركة كبرى محاسب', null, 'مطلوب لشركة كبرى محاسب']] as const) assert.equal(say.jobNameAr({ titleAr, employerAr }), shown);
   // Without a style nothing changes: the same first message gives the classic answer.
   const services = chat().services, now = cairoAt('2026-12-27', '18:00');
   const input = { kind: 'inbound', adLead: false, message: { id: 'x1', atMs: now, kind: 'text', text: 'كاشير، سنتين، القاهرة', file: null } } as never;
@@ -291,7 +336,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, nothingPromised, privacyAndCompanies, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();

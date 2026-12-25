@@ -1300,7 +1300,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0, unclearEdits: 0 };
       delete s.master.offered;
       if (built.polishCounts) event('master_polished', { ...built.polishCounts, polished: !!built.polished });
-      if (!s.master.contactChecked && built.missingContact?.length) {
+      // The guided chat asked for the number that goes in the CV (#171): an e-mail that is missing does not hold the file back.
+      const reachable = !!s.guided && !built.missingContact?.includes('phone');
+      if (!s.master.contactChecked && !reachable && built.missingContact?.length) {
         s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document, ...(built.polished ? { polished: true } : {}),
           ...(built.missingCore?.length ? { missingCore: built.missingCore } : {}) };
         reply(copy.masterContactAsk(built.missingContact)); return;

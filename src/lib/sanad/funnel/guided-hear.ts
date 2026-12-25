@@ -2,7 +2,7 @@
 import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import type { MilitaryStatus } from '../match/types';
 import type { Licence } from './ad-details';
-import type { AdQuestion } from './guided-copy';
+import type { AdQuestion, Asked } from './guided-copy';
 import type { GuidedJob } from './guided-state';
 import { outsideCurrentFields, searchChoices, yearsOfWork } from './job-search';
 import { menuChoice } from './grammar';
@@ -17,6 +17,11 @@ export const isQuestion = (text: string): boolean => /[?؟]/u.test(text)
 const COUNT: Record<string, number> = { 'سنتين': 2, 'تلات': 3, 'تلاته': 3, 'ثلاث': 3, 'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'ست': 6, 'سته': 6, 'سبع': 7, 'سبعه': 7, 'تمان': 8, 'تمن': 8, 'تسع': 9, 'تسعه': 9, 'عشر': 10, 'عشره': 10 };
 /** `asked`: the message answers «خبرتك كام سنة؟», so a bare number is the answer. «3 سنين» in the list of three things is one too; «25 سنة» is an age. */
 export function saidYears(text: string, asked = false): number | null {
+  // «عندي 25 سنة وخبرة سنتين»: with their age taken out, what is left says the years of work.
+  const whole = loose(text), rest = whole.replace(/(^| )(?:1[89]|[2-6]\d) ?سنه(?= \S)/u, '$1');
+  return (rest === whole ? null : yearsIn(rest, false)) ?? yearsIn(text, asked);
+}
+function yearsIn(text: string, asked: boolean): number | null {
   const value = loose(text);
   if (has(value, '(?:من غير|بدون|بلا|مفيش|معنديش|ماعنديش|مليش|ماليش|لا يوجد|عديم) (?:اي )?(?:خبره|خبرات)|(?:اول|لاول) مره|اول شغل|مشتغلتش|ماشتغلتش|(?:لسه )?(?:متخرج|خريج|خريجه) (?:جديد|جديده|حديث|حديثه)|حديث(?:ه)? (?:ال)?تخرج')) return 0;
   if (asked && /^(?:لا|لسه|لا لسه|صفر|0|مفيش|مفيش لسه|معنديش|ماعنديش|مبتدي|مبتديه|ولا سنه|لا يوجد|مليش|ماليش)$/u.test(value)) return 0;
@@ -28,6 +33,8 @@ export function saidYears(text: string, asked = false): number | null {
   if (word) return COUNT[word[1]];
   if (has(value, 'سنتين')) return 2;
   if (has(value, 'سنه ونص|سنه ونصف|سنه و نص')) return 1.5;
+  // «سنة خبرة», the way most people write it.
+  if (has(value, 'سنه (?:واحده )?(?:خبره|خبرات)|و?(?:خبره|خبرتي) (?:حوالي )?سنه(?: واحده)?')) return 1;
   if (has(value, '(?:\\d{1,2} )?(?:شهور|شهر|شهرين|اشهر)') && (asked || has(value, '(?:\\d{1,2} (?:شهور|شهر|اشهر)|شهرين)'))) return 0;
   if (!asked) return null;
   if (has(value, 'سنه')) return 1;
@@ -128,14 +135,50 @@ export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: numbe
   return hits.length === 1 && value.split(' ').length <= 6 ? { at: hits[0], digit: false } : null;
 }
 
+/** What people ask before they agree to anything. No model may read them yet, so each of these has its own fixed answer (`say.askedAr`);
+ * they used to get the last prompt again and nothing else (tried on the simulator, 2026-12-25). The first that fits wins. */
+const JOBS = '(?:ال)?(?:وظايف|وظيفه|وظيفة|شغل|اعلانات|اعلان|فرص|دي|ده|دول)', PAY = '(?:ه|ب|ن|ه ?ن)?(?:ا)?(?:دفع|شترك|حول)\\S{0,3}', GOT_WORK = '(?:ا?شتغل|ا?قبض|\\S?لاقي|\\S?ستلم|ا?تعين|ا?تقبل|شغل|تعيين|قبض)\\S*';
+const ASKED: readonly (readonly [Asked, string])[] = [
+  ['who_applies', '(?:ه|ب|ح)(?:ت|ن)?قدم(?:ولي|لي|وا|و)\\S*|(?:مين|انتو|انتوا|انتم|انت) (?:اللي )?(?:ه|ب|ح)\\S{0,2}قدم\\S*|(?:ه|ب|ح)?ا?قدم (?:\\S+ )?(?:انا|بنفسي) ولا (?:انتو|انتوا|انتم|انت)'],
+  ['pay_later', `(?:${PAY}|دفع|فلوس|مبلغ|حساب) (?:\\S+ )?(?:لما|بعد ما|بعد|اول ما) (?:\\S+ )?${GOT_WORK}|(?:لما|بعد ما|اول ما) ${GOT_WORK} (?:\\S+ ){0,2}${PAY}`],
+  ['in_parts', '(?:ال)?(?:قسط|تقسيط|اقساط)|نص (?:ال)?(?:مبلغ|فلوس|تمن)|جزء من (?:ال)?(?:مبلغ|فلوس)|علي (?:دفعتين|مرتين|قسطين|دفعات)'],
+  ['why_pay', `(?:ليه|عشان ايه|علي ايه|مقابل ايه) (?:\\S+ )?${PAY}|${PAY} (?:\\S+ ){0,2}(?:ليه|علي ايه|مقابل ايه)|(?:ال)?(?:فلوس|مبلغ) (?:\\S+ )?(?:ليه|علي ايه|مقابل ايه|بتاعه ايه)|(?:ا|ه|هن|ب)?(?:دور|قدم|بحث)\\S? (?:\\S+ ){0,2}(?:لوحدي|بنفسي|مع نفسي)|(?:ه|ب)?ا?ستفيد\\S* (?:\\S+ )?(?:ايه|اي)|(?:ايه|اي) (?:ال)?(?:فايده\\S*|استفاده|مميزات\\S*|فرق)`],
+  ['few_jobs', `(?:لو|اذا|افرض) (?:\\S+ ){0,2}(?:مجاش|ماجاش|مجتش|موصلش\\S*|ماوصلش\\S*|موصلنيش|ماوصلنيش|ملقتش|ملقيتش|ملقيتوش|ملقتوش|مفيش|مبعتوش|اقل) (?:\\S+ )?(?:وظايف|وظيفه|شغل|حاجه|\\d)`],
+  ['not_hired', '(?:لو|اذا|افرض) (?:\\S+ ){0,2}(?:ما?تعينتش|ما?تقبلتش|ما?شتغلتش|رفضوني|اترفضت|ما?توفقتش|محدش (?:كلمني|رد|اتصل)|شركه (?:رفضت\\S*|مردتش))'],
+  ['accepted', '(?:كده )?(?:اتقبلت|قبلتوني|اتعينت)|(?:ه|ح)(?:يكلموني|يتواصلوا|يتصلوا|يردوا)|(?:ه|ح)(?:اشتغل|شتغل|ابدا|بدا|ستلم|استلم) (?:\\S+ )?امتي|امتي (?:ه|ح)(?:اشتغل|شتغل|ابدا|بدا|ستلم|استلم)'],
+  ['source', `(?:ب|ل)?(?:ت|م)?(?:جيب|لاقي|جبت|جايب|لقيت)\\S* (?:\\S+ ){0,3}(?:منين|من فين)|${JOBS} (?:\\S+ ){0,2}(?:منين|من فين|مصدرها|مصدرهم)|مصدر ${JOBS}`],
+  ['real', `${JOBS} (?:\\S+ ){0,2}(?:بجد|حقيقي\\S*|وهمي\\S*)|لسه (?:\\S+ )?(?:متاح|موجود|فاضي)\\S*`],
+  ['benefits', '(?:ال)?(?:تامين|تامينات|معاش|اجازه|اجازات|عقد|عقود|بدلات|حوافز|بونص|مقابله|مقابلات|انترفيو)'],
+  ['steps', '(?:ايه|اي) (?:ال)?(?:مطلوب|خطوات)(?! (?:في|ل))|(?:ال)?مطلوب مني (?:ايه|اي)|^(?:ال)?مطلوب (?:ايه|اي)'],
+  ['experience', '(?:لازم|شرط|مطلوب|محتاج\\S*|بشرط) (?:\\S+ )?(?:ال)?خبره|(?:معنديش|ماعنديش|مفيش|من غير|بدون|ماليش|مليش) (?:اي )?خبره (?:\\S+ ){0,2}(?:ينفع|عادي|ممكن|هتقبل|اقدم)|(?:ينفع|عادي|ممكن) (?:\\S+ ){0,2}(?:من غير|بدون) خبره'],
+];
+const MONEY_BACK = '(?:ا|ه|ن)?(?:سترد|سترجع|ستعيد)\\S*|استرداد|استرجاع|(?:ت|ب|ه)?(?:ت|ي)?رجع\\S* (?:\\S+ )?(?:فلوس\\S*|مبلغ)';
+export function asked(text: string): Asked | null {
+  const value = loose(text), question = isQuestion(text) || has(value, 'ينفع|ممكن|ولا|لازم|منين|ليه') || /^(?:هو )?(?:في|فيه|لو|اذا) /u.test(value);
+  if (!question || value.split(' ').length > 14) return null;
+  if (has(value, MONEY_BACK)) return 'refund';
+  // «ايه الفرق بين الأسبوع والشهر؟» is about the plans.
+  return ASKED.find(([name, words]) => has(value, words) && !(name === 'why_pay' && has(value, '(?:ال)?(?:اسبوع|شهر|باقه|باقات|مدتين)')))?.[0] ?? null;
+}
+/** «المرتبات دي قليلة عليا», «عايز مرتب أعلى»: with no number, so the next question is the number. */
+export const paysTooLittle = (text: string): boolean => {
+  const value = loose(text);
+  return value.split(' ').length <= 9 && !/\d{3}/u.test(value)
+    && has(value, '(?:ال)?(?:مرتب|مرتبات|مرتبها|مرتبهم|راتب|رواتب|قبض) (?:\\S+ ){0,2}(?:قليل\\S*|ضعيف\\S*|صغير\\S*|واطي\\S*|وحش\\S*|تعبان\\S*|مش (?:كفايه|مناسب\\S*|حلو\\S*|كويس\\S*|هيكفي\\S*|بيكفي\\S*)|(?:ال)?(?:اعلي|اكبر|احسن|ازيد|اكتر))|(?:فلوس|فلوسهم) قليل\\S*');
+};
+const CV = '(?:ال)?(?:cv|سيفي|سيره ذاتيه|سيره|لينكدان|لينكد ان|لينكد|linkedin)';
+/** «مش محتاج CV», «عايز الوظيفة من غير سي في»: a no to the CV is not an order for one. */
+export const withoutCv = (text: string): boolean => has(loose(text), `(?:مش|مو|بلاش|من غير|بدون|ولا) (?:(?:عايز|عاوز|محتاج|لازم|طالب|هعمل|عامل)\\S? )?(?:اعمل |تعملولي )?${CV}`);
+
 export function adQuestion(text: string): AdQuestion | 'contact' | 'payer' | null {
   const value = loose(text), short = value.split(' ').length;
   if (short > 14 || !isQuestion(text) && short > 3) return null;
   if (has(value, '(?:انا|احنا) (?:اللي )?(?:ه|ها)?(?:دفع|ادفع|ندفع)|(?:ه|ها)(?:دفع|ادفع) (?:انا|لمين)')) return 'payer';
+  if (/(?:^| )(?:اسم (?:ال)?شركه|(?:انهي|اي) شركه|(?:ال)?شركه (?:\S+ )?(?:ايه|مين|اسمها))(?: |$)/u.test(value)) return 'employer';
   if (/اتواصل|تواصل|اكلمهم|اتصل بيهم|(?:^| )(?:ا|ه|ها)?(?:قدم|تقديم) (?:ازاي|فين|عليها ازاي)|ازاي (?:اقدم|قدم)|لينك|رقمهم|رقم (?:ال)?(?:شركه|تليفون|اعلان)/u.test(value)) return 'contact';
   if (has(value, '\\S{0,2}(?:مرتب|راتب|مرتبات|مرتبها|مرتبهم|قبض|القبض|يوميه)')) return 'salary';
   if (has(value, '(?:ال)?(?:سن|عمر)')) return 'age';
-  if (has(value, '(?:ال)?(?:مواعيد|ميعاد الشغل|ساعات|شيفت|شيفتات|ورديه|ورديات|دوام)|كام ساعه')) return 'hours';
+  if (has(value, '(?:ال)?(?:مواعيد|ميعاد الشغل|ساعات|شيفت|شيفتات|ورديه|ورديات|دوام)|كام (?:ساعه|يوم)')) return 'hours';
   if (has(value, '(?:ال)?(?:موهل|مؤهل|موهلات|شهاده)')) return 'degree';
   if (/اخر ميعاد|ميعاد (?:ال)?تقديم|اخر يوم/u.test(value)) return 'deadline';
   return has(value, '(?:ال)?(?:عنوان|مكان|مكانها|مكانهم|عنوانها)|فين') && short <= 6 ? 'place' : null;
