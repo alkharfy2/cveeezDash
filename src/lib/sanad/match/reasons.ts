@@ -1,6 +1,7 @@
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId } from '../jobs/roles';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../jobs/vocab';
+import { postGender } from './post-identity';
 import type { MatchResult, Question, RequirementCheck, SanadMatchJob, SanadMatchProfile } from './types';
 
 export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
@@ -141,7 +142,7 @@ export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): 
         : residency?.metro ? METRO_LABEL_AR[residency.metro] : residency?.text ?? '';
       return `طالبين سكان ${label}`;
     }
-    case 'gender_mismatch': return req?.gender === 'female' ? 'طالبين بنات بس' : 'طالبين ذكور بس';
+    case 'gender_mismatch': return postGender(job) === 'female' ? 'طالبين بنات بس' : 'طالبين ذكور بس';
     case 'military_not_done': return 'طالبين موقف تجنيد منتهي (أدّى الخدمة أو معفي)';
     case 'nationality_mismatch': return 'طالبين جنسية معيّنة';
     case 'experience_below_min': return `طالبين خبرة ${formatYearsAr(req?.minYears ?? 0)} على الأقل`;

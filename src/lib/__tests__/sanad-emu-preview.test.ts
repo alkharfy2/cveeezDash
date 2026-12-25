@@ -86,7 +86,7 @@ async function main() {
       batch.set(db.doc(`${COL.vacancies}/vacancy_${i}`), vacancy({
         earliestMs: NOW - (i + 1) * 3_600_000,
         title: i === 0 ? 'مطلوب محاسب تكاليف واتساب 01012345678' : 'محاسب تكاليف',
-        employerNameKeys: i === 2 ? [] : ['synthetic employer'],
+        employerNameKeys: i === 2 ? [] : [`synthetic employer ${i}`], employerId: `synthetic_${i}`,
         members: { [postingId]: { disposition: site && i === 1 ? 'kit' : 'email_auto' } },
       }));
       batch.set(db.doc(`${COL.postings}/${postingId}`), {
@@ -309,6 +309,29 @@ async function main() {
     assert.equal((await db.doc(`${COL.postings}/${stored.postingId}`).get()).data()!.description, description.slice(0, 12_000));
     const storedVacancy = (await db.doc(`${COL.vacancies}/${stored.vacancyId}`).get()).data()!;
     assert.equal('description' in storedVacancy.members[stored.postingId], false);
+    {
+      // Campaign 2026-12-25: one post under three ids filled the three places, and a list for a woman had a post for men.
+      for (const doc of (await db.collection(COL.vacancies).get()).docs) await doc.ref.delete();
+      const put = async (id: string, over: Record<string, unknown>) => {
+        await db.doc(`${COL.postings}/p_${id}`).set({ vacancyId: `d_${id}`, disposition: 'kit', applyUrl: `https://careers.synthetic.test/d/${id}`, lastSeenMs: NOW, title: String(over.title), description: 'نص الإعلان', ambiguousIdentity: false, employerId: 'synthetic' });
+        await db.doc(`${COL.vacancies}/d_${id}`).set(vacancy({ eligibleEmail: false, eligibleKit: true, members: { [`p_${id}`]: { disposition: 'kit' } }, ...over }));
+      };
+      const said = '📢 شغل محاسب تكاليف في شركة تجريبية كبيرة بالجيزة';
+      for (const n of [1, 2, 3]) await put(`same${n}`, { title: said, employerNameKeys: [], employerId: `e${n}`, earliestMs: NOW - n * 1000 });
+      await put('men', { title: 'محاسب تكاليف مصنع', employerNameKeys: ['men co'], employerId: 'men', earliestMs: NOW - 5000, requirements: { ...requirements, gender: 'male' } });
+      await put('open', { title: 'محاسب تكاليف أول', employerNameKeys: ['open co'], employerId: 'open', earliestMs: NOW - 9000 });
+      const query = { field: { track: 'accounting' as const, roleId: 'acc_cost' as const }, place: { governorate: 'giza' as const, metro: 'greater_cairo' as const } };
+      const titles = (items: { titleAr: string; onlyFor?: string }[]) => items.map(i => i.titleAr + (i.onlyFor ? `/${i.onlyFor}` : ''));
+      const list = await suggestJobs(db, 'nobody', NOW, query);
+      assert.equal(list.length, 3, JSON.stringify(list)); assert.equal(new Set(titles(list)).size, 3); assert.equal(titles(list)[2], 'محاسب تكاليف مصنع/male');
+      assert.equal((await suggestJobs(db, 'nobody', NOW, { ...query, gender: 'female' })).length, 2);
+      assert.deepEqual(titles(await suggestJobs(db, 'nobody', NOW, { ...query, gender: 'male' })).filter(t => t.includes('مصنع')), ['محاسب تكاليف مصنع']);
+      for (const [gender, count] of [[null, 3], ['female', 2], ['male', 3]] as const) {
+        const { result } = { result: await buildFreePreview(deps, { ...profile, gender }) };
+        assert.equal(result.items.length, count, `${gender}: ${JSON.stringify(titles(result.items))}`); assert.equal(new Set(result.items.map(i => i.titleAr)).size, count);
+        if (gender === null) assert.match(previewMessageAr(result), /\(للرجال بس\)/u); else assert.doesNotMatch(previewMessageAr(result), /بس\)/u);
+      }
+    }
     sanadLog.info('test', 'Preview projection, proof selection, budgets, cache reuse and public descriptions passed');
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
@@ -316,7 +339,7 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  sanadLog.error('test', 'Preview emulator suite failed');
+main().catch((error) => {
+  sanadLog.error('test', 'Preview emulator suite failed', error);
   process.exitCode = 1;
 });

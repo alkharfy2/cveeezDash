@@ -95,7 +95,7 @@ type Failure = { invariant: string; variant: string; text: string; actual: strin
 const failures: Failure[] = [];
 const handoffs = new Map<string, { count: number; example: string }>();
 const lines = (r: StepResult) => r.replies.map(x => x.kind === 'text' ? x.text : x.caption).filter(x => x.trim());
-const sales = new Set(['cv_request', 'price_cv', 'both', 'mixed', 'no_cv']);
+const sales = new Set(['cv_request', 'linkedin_request', 'price_cv', 'both', 'mixed', 'no_cv']);
 const canned = new Set(['price', 'how', 'help', 'edit', 'add', 'gmailHelp', 'gmailConnect', 'gmailDisconnect']);
 /** Frozen before-fix counts for the 540 × 252 × 2 matrix (invariant occurrences, not unique customers).
  * I1=13176; I2-paid=1716; I2-unpaid=5168; I3=9210; I4=0; I5=6600; I6=0; I7-edit=198.

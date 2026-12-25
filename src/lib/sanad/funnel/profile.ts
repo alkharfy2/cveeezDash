@@ -121,7 +121,7 @@ export function cardTextAr(profile: ExtractedProfile, edited = false): string {
 const REASON_LABELS: Record<HandoffReason, string> = {
   moderator: 'رد من الفريق',
   human_request: 'العميل طلب يكلم موظف',
-  ad_lead: 'إعلان CVeeez', cv_request: 'طلب عمل CV', both: 'شغل وCV', no_cv: 'مفيش CV',
+  ad_lead: 'إعلان CVeeez', cv_request: 'طلب عمل CV', linkedin_request: 'طلب LinkedIn', both: 'شغل وCV', no_cv: 'مفيش CV',
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',
   distress: 'عاجل: كلام عن الموت أو إيذاء النفس — كلّمه بنفسك دلوقتي', unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',

@@ -10,6 +10,7 @@ import { displayJobTitle, isJobDigest, isReservedPost, RARE_LANGUAGE_RE, titleIs
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
 import { hasSpecializations, titleAsksEnglish } from '../jobs/specializations';
+import { titleGender } from './post-identity';
 
 export interface MatchContext { nowMs: number; policy: MatchPolicy; holidays?: ReadonlySet<string> }
 
@@ -133,6 +134,8 @@ export function evaluateRequirements(
     }
 
     if (req.conflicts.includes('gender')) add('gender', 'unknown', 'conflicting_requirement');
+    // «عاملة نظافة» says it in the title alone: it never goes to a man, and nobody is asked about it.
+    else if (req.gender === null && profile.gender === 'male' && titleGender(job.title) === 'female') add('gender', 'fail', 'gender_mismatch');
     else if (req.gender === null) add('gender', 'pass', 'not_required');
     else if (profile.gender === null) add('gender', 'unknown', 'profile_gender_unknown', ask('gender'));
     else add('gender', profile.gender === req.gender ? 'pass' : 'fail', profile.gender === req.gender ? 'gender_ok' : 'gender_mismatch');
