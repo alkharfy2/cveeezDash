@@ -1,5 +1,6 @@
 import { judgeFreshness } from '../jobs/dates';
 import type { MatchPolicy } from '../match/policy';
+import { samePost } from '../match/post-identity';
 import { rankProfilesForJob } from '../match/rank';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import type { AllocScope } from './types';
@@ -65,15 +66,19 @@ export function planAllocationBatch(input: AllocationPlanInput): { assignments: 
   const backstop = { live: { ...input.backstopLeft.live }, test: { ...input.backstopLeft.test } };
   const remaining = new Map(input.profiles.map(p => [p.convId, p.dayRemaining]));
   const given = new Map<string, Set<EmployerRole>>();
+  // The same advertisement under another id (a second channel, posted again tomorrow) is not a new job for a paying customer.
+  const byId = new Map(input.jobs.map(j => [j.job.vacancyId, j.job]));
+  const seen = new Map(input.profiles.map(p => [p.convId, input.jobs.filter(j => j.heldBy[p.scope].includes(p.convId)).map(j => j.job)]));
   const assignments: PlannedAssignment[] = [];
   for (const { assignment: a } of pairs) {
     const key: EmployerRole = `${a.employerId}|${a.roleId}`, slot = slots.get(a.vacancyId)!;
     const refused = !(slot[a.scope] > 0) ? 'vacancy_cap' : !(backstop[a.scope][key] > 0) ? 'employer_cap'
-      : !(remaining.get(a.convId)! > 0) ? 'customer_day_cap' : given.get(a.convId)?.has(key) ? 'duplicate_employer' : null;
+      : !(remaining.get(a.convId)! > 0) ? 'customer_day_cap' : given.get(a.convId)?.has(key) ? 'duplicate_employer'
+      : seen.get(a.convId)!.some(job => samePost(job, byId.get(a.vacancyId)!, true)) ? 'same_post' : null;
     if (refused) { input.onRefusal?.(a.convId, refused); continue; }
     slot[a.scope]--; backstop[a.scope][key]--; remaining.set(a.convId, remaining.get(a.convId)! - 1);
     if (!given.has(a.convId)) given.set(a.convId, new Set());
-    given.get(a.convId)!.add(key);
+    given.get(a.convId)!.add(key); seen.get(a.convId)!.push(byId.get(a.vacancyId)!);
     assignments.push({ ...a, rank: assignments.length + 1 });
   }
   return { assignments, candidatePairs: pairs.length };

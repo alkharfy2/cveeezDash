@@ -12,6 +12,7 @@ import { loadMatchPolicy } from '../match/policy';
 import { readSanadHolidays } from '../alloc/config';
 import { matchJob, rankJobsForProfile } from '../match/rank';
 import { matchJobFromVacancy } from '../match/job';
+import { postGender, samePost, uniquePosts } from '../match/post-identity';
 import { evaluateRequirements, isJuniorTitle } from '../match/requirements';
 import { matchReasonsAr, placeLabelAr, ROLE_LABEL_AR } from '../match/reasons';
 import type { Governorate } from '../jobs/places';
@@ -54,13 +55,15 @@ async function allowSynthetic(db: Firestore, convId?: string): Promise<boolean> 
   return conversation?.transport === 'sim' && conversation.state?.synthetic === true;
 }
 
-function listing(job: SanadMatchJob, employer: string | null, own?: Governorate | null): JobSuggestion {
+function listing(job: SanadMatchJob, employer: string | null, own?: Governorate | null, genderKnown = true): JobSuggestion {
+  const onlyFor = genderKnown ? null : postGender(job);
   const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
   return {
     titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
     ...(job.roleId === null ? {} : { roleAr: roleLabel }),
     employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,
     placeAr: placeLabelAr(job.place, own),
+    ...(onlyFor ? { onlyFor } : {}),
   };
 }
 
@@ -120,6 +123,7 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   };
   const languages = [...new Set([...query.languages ?? [], ...(who?.skills ?? []).filter(skill => skill.startsWith('lang_'))])];
   if (languages.length) query = { ...query, languages };
+  if (who?.gender) query = { ...query, gender: who.gender };
   const junior = (job: SanadMatchJob) => Number((who?.years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));
   const search = async (wanted: JobSearch): Promise<JobSuggestion[]> => {
     // A few spares: a job hidden by its safety evidence must not shorten the list or empty it.
@@ -127,7 +131,7 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
     const results = await Promise.all(top.map(async job => {
       const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
       if (!proof) return null;
-      const item = listing(job, proof.employer, wanted.place.governorate);
+      const item = listing(job, proof.employer, wanted.place.governorate, !!wanted.gender);
       return containsContact(JSON.stringify(item)) ? null : item;
     }));
     return results.filter(item => item !== null).slice(0, FUNNEL_LIMITS.previewItems);
@@ -185,13 +189,16 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   // From five years on a junior post comes last; from eight the matcher drops it.
   const junior = (r: MatchResult) => Number((profile.years ?? 0) >= 5 && isJuniorTitle(r.job.title, r.job.requirements?.minYears));
   const onSite = (r: MatchResult) => Number(!!deps.remoteOnly && !isRemoteTitle(r.job.title));
-  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b));
+  // «عاملة نظافة» or «ذكور فقط» after the posts open to both, while the card does not say who is reading.
+  const restricted = (r: MatchResult) => Number(profile.gender === null && !!postGender(r.job));
+  // One post kept under several ids must not fill the three places (campaign 2026-12-25: the same ad three times, then the price).
+  const exact = uniquePosts([...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b) || restricted(a) - restricted(b) || junior(a) - junior(b)), r => r.job);
   // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
   // a near match must be one of the engineer's roles.
-  const taken = new Set(exact.map((r) => r.vacancyId));
+  const taken = new Set(ranked.map((r) => r.vacancyId));
   // A few spares: a job hidden by its safety evidence must not shorten the list.
   const wanted = FUNNEL_LIMITS.previewItems * 2;
-  const near = exact.filter((r) => !barrier(r) && !onSite(r)).length >= wanted ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
+  const near = exact.filter((r) => !barrier(r) && !onSite(r)).length >= wanted ? [] : uniquePosts(jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
       && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')
@@ -201,11 +208,12 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       // «Male Applicants Only», «Alexandria Residents Only»: a post that turns them away is no suggestion.
       && checkOf(r, 'gender')?.status !== 'fail' && checkOf(r, 'residency')?.status !== 'fail')
     .sort((a, b) => onSite(a) - onSite(b) || Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
-      || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b)
+      || asksEnglish(a) - asksEnglish(b) || restricted(a) - restricted(b) || junior(a) - junior(b)
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)
-      || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0));
+      || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0)), r => r.job)
+    .filter(r => !exact.some(other => samePost(other.job, r.job)));
   // Asked for work from home only: a remote post in English still comes before an on-site one, and the list never says there is none.
   const lacks = (r: MatchResult) => Number(barrier(r) === 2);
   const top = [...exact, ...near].sort((a, b) => lacks(a) - lacks(b) || onSite(a) - onSite(b) || barrier(a) - barrier(b)).slice(0, wanted);
@@ -221,7 +229,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
-      ...listing(job, proof.employer, profile.city.governorate),
+      ...listing(job, proof.employer, profile.city.governorate, profile.gender !== null),
       ...(isRemoteTitle(job.title) ? { remote: true as const } : {}),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
       ...(asksEnglish(result) ? { asksEnglish: true as const } : {}),

@@ -46,6 +46,9 @@ interface HandoffAlert {
   /** The money came and Sanad activated the subscription: nothing to do. */
   verified?: boolean;
   clientName?: string; assignedModerator?: string;
+  /** Owner 2026-12-25: a CV or LinkedIn order reaches his WhatsApp whoever answers it. Nobody else is notified for that alone. */
+  ownerOnly?: boolean;
+  clientPhone?: string;
 }
 
 const STAYS_LABELS: Record<string, string> = {
@@ -57,6 +60,7 @@ function handoffLabel(reason: string): string {
     case 'payment': return 'بعت صورة أو قال إنه حوّل. راجع المحادثة، ولو التحويل وصل فعّل الاشتراك';
     case 'distress': return 'كلامه فيه أزمة نفسية. كلّمه بنفسك';
     case 'cv_request': return 'عايز يعمل CV';
+    case 'linkedin_request': return 'عايز يظبط بروفايله على LinkedIn';
     case 'no_cv': return 'معندوش CV وعايز يعمل واحد';
     case 'price_cv': return 'بيسأل عن سعر الـ CV';
     case 'both': case 'mixed': return 'عايز CV وبيدوّر على شغل';
@@ -64,11 +68,19 @@ function handoffLabel(reason: string): string {
   }
 }
 
+/** The text of the WhatsApp to the owner. `isOrder`: the number and the chat link, ready to be answered. */
+export function ownerAlertText(input: HandoffAlert & { title: string; name: string; label: string; link: string }): string {
+  const digits = (input.clientPhone ?? '').replace(/\D/gu, '');
+  const phone = !isOrder(input.reason) ? null : /^\d{10,15}$/u.test(digits) ? `رقمه: +${digits}` : 'رقمه مش ظاهر في واتساب، كلّمه من لينك المحادثة';
+  return [input.title, `العميل: ${input.name}`, phone, input.label, `https://dash.cveeez.net${input.link}`].filter(Boolean).join('\n');
+}
+const isOrder = (reason: string): boolean => Object.hasOwn(SANAD_HANDOFF_SYNTHETIC_INBOUND, reason);
+
 async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
-  const title = input.verified ? '✅ اشتراك جديد في سند' : input.stays ? '🔔 عميل في سند محتاج يوصلك'
+  const title = isOrder(input.reason) ? input.reason === 'linkedin_request' ? '📄 عميل محتاج LinkedIn' : '📄 عميل محتاج CV' : input.verified ? '✅ اشتراك جديد في سند' : input.stays ? '🔔 عميل في سند محتاج يوصلك'
     : input.reason === 'payment' ? input.reminder ? '💰 لسه مستني تأكيد الدفع' : '💰 تحويل محتاج مراجعة في سند' : '🚨 عميل من سند مستني رد';
   const name = input.clientName || 'عميل';
-  const label = input.verified ? input.finding! : input.stays ? `${input.finding ?? STAYS_LABELS[input.reason] ?? 'سند مفهمش رسالته'}. سند مكمّل معاه لحد ما ترد` : input.finding ?? handoffLabel(input.reason);
+  const label = input.verified ? input.finding! : input.stays ? `${input.finding ?? STAYS_LABELS[input.reason] ?? (isOrder(input.reason) ? handoffLabel(input.reason) : null) ?? 'سند مفهمش رسالته'}. سند مكمّل معاه لحد ما ترد` : input.finding ?? handoffLabel(input.reason);
   const link = `/dashboard/whatsapp?conversation=${encodeURIComponent(input.gatewayId)}&channel=gateway`;
   const push = async () => {
     const recipients = new Set<string>();
@@ -85,12 +97,12 @@ async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
       title, body: `${name} — ${label}.${input.stays || input.verified ? '' : ' محدش رد عليه لسه.'}`, link });
   };
   const whatsapp = async () => {
-    const result = await sendOwnerWhatsApp(`${title}\nالعميل: ${name}\n${label}\nhttps://dash.cveeez.net${link}`,
+    const result = await sendOwnerWhatsApp(ownerAlertText({ ...input, title, name, label, link }),
       { kind: 'handoff_alert', ref: opsAlertId(input.handoffId + (input.verified ? '_ok' : input.reminder ? `_${input.reminder}` : '')) });
     if (!result.ok) console.error('[sanad-handoff] whatsapp_failed', result.reason);
   };
   await Promise.all([
-    push().catch(() => console.error('[sanad-handoff] push_failed')),
+    input.ownerOnly ? null : push().catch(() => console.error('[sanad-handoff] push_failed')),
     whatsapp().catch(() => console.error('[sanad-handoff] whatsapp_failed')),
   ]);
 }
@@ -219,14 +231,15 @@ export async function routeSanadHandoffs(opts: {
       }
       const gatewayRef = typeof gatewayId === 'string' && gatewayId ? db.collection('gateway_conversations').doc(gatewayId) : null;
       const conversation = gatewayRef ? (await gatewayRef.get()).data() : undefined;
-      const cv = Object.hasOwn(SANAD_HANDOFF_SYNTHETIC_INBOUND, entry.reason);
+      const cv = isOrder(entry.reason);
       let payment: PaymentCheck | null = null;
-      const notify = async (fresh?: FirebaseFirestore.DocumentData, assignedModerator?: string) => {
+      const notify = async (fresh?: FirebaseFirestore.DocumentData, assignedModerator?: string, ownerOnly = false) => {
         try {
           await deps.alertHuman({ gatewayId, handoffId: doc.id, reason: entry.reason, assignedModerator, ...(entry.stays ? { stays: true } : {}),
             ...(payment ? { finding: withRecheck(payment), ...(payment.settled ? { verified: true } : {}) }
               : entry.stays && entry.receipt?.verdict === 'not_receipt' ? { finding: 'بعد طرق الدفع بعت أكتر من صورة، ومفيش فيهم إيصال تحويل' } : {}),
-            brandId: fresh?.brandId ?? conversation?.brandId ?? 'unknown', clientName: fresh?.clientName });
+            brandId: fresh?.brandId ?? conversation?.brandId ?? 'unknown', clientName: fresh?.clientName,
+            ...(cv && typeof (fresh ?? conversation)?.clientPhone === 'string' ? { clientPhone: (fresh ?? conversation)!.clientPhone } : {}), ...(ownerOnly ? { ownerOnly } : {}) });
         } catch { console.error('[sanad-handoff] alert_failed'); }
       };
       if (!gatewayRef || !conversation) {
@@ -368,12 +381,12 @@ export async function routeSanadHandoffs(opts: {
             escalationReason: 'sanad:' + entry.reason });
           tx.set(gatewayRef, { sanad: { handoff: { status: 'routed', route: finalRoute } } }, { merge: true });
         }
-        return { alert, fresh, assignedModerator, reason, finalRoute };
+        return { alert, tellOwner: cv && !alert && current.humanAlertAtMs == null, fresh, assignedModerator, reason, finalRoute };
       });
       if (!finished) continue;
       counts.routed++;
       if (cv && finished.finalRoute !== 'sales_ai') console.warn(`[sanad-handoff] ${finished.reason}`, gatewayLogRef(gatewayId));
-      if (finished.alert) await notify(finished.fresh, finished.assignedModerator);
+      if (finished.alert || finished.tellOwner) await notify(finished.fresh, finished.assignedModerator, finished.tellOwner);
     } catch (error) {
       // Leave the lease in place; the next run retries once it expires. Error name only (no ids/text).
       console.error('[sanad-handoff] routing_failed', error instanceof Error ? error.name : 'UnknownError');
