@@ -75,6 +75,10 @@ async function main() {
   assert.equal(later.workingHours, 48);
   assert.equal(judgeFreshness(null, sunday10).fresh, false, 'no defensible date → never fresh');
   assert.equal(judgeFreshness(sunday10 - 11 * 24 * H, sunday10, new Set(['2026-11-12', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19'])).expired, true, '> 10 calendar days is expired even if few working hours');
+  // #161: a stated last day to apply decides instead of the age, for an ad of up to 45 days, and never makes it new.
+  const printed = (days: number, left: number) => judgeFreshness(sunday10 - days * 24 * H, sunday10, NONE, sunday10 + left * H);
+  assert.deepEqual([printed(24, 1), printed(24, 0), printed(3, -1), printed(46, 24)].map(f => f.expired), [false, true, true, true]);
+  assert.equal(printed(24, 1).fresh, false);
   assert.equal(vacancyEarliestMs([{ earliestMs: 5 }, { earliestMs: null }, { earliestMs: 3 }]), 3, 'a repost never makes a vacancy newer');
   assert.equal(vacancyEarliestMs([{ earliestMs: null }]), null);
   console.log('✓ freshness: oldest bound, working hours only, holidays, no re-anchoring, 10-day cap');
@@ -367,6 +371,7 @@ async function main() {
     ['مطلوب مهندسين حديثي التخرج السن لا يزيد عن 25 سنة', 'fresh_grad'],
     ['شركة تعمل منذ 20 عاما تطلب محاسب', 'unspecified'],
     ['السن من 22 إلى 30 سنة', 'unspecified'],
+    ['خبرة سنة\nالسن من 18 إلى 35 سنة', 'junior_1_3'], ['خبرة سنتان\nالسن حتى 40 سنة', 'junior_1_3'], ['يفضل الخبرة، السن حتى 40 سنة', 'unspecified'], ['خبرة عامة', 'unspecified'],
   ];
   for (const [text, want, minYears] of s) assert.equal(extractSeniority(text, minYears), want, text);
   assert.deepEqual(['Senior Civil Engineer', 'Junior Accountant', 'Civil Engineer', 'مدير حسابات'].map(titleSeniority), ['senior', 'junior', 'any', 'senior']);

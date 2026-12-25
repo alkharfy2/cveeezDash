@@ -46,7 +46,7 @@ interface Posting {
 
 const LABEL: Record<string, string> = {
   jsearch: 'JSearch', serpapi: 'SerpApi', telegram: 'Telegram', apify: 'Apify',
-  wuzzuf: 'Wuzzuf', bayt: 'Bayt', tanqeeb: 'تنقيب', linkedin: 'LinkedIn', indeed: 'Indeed', forward: 'إعادة توجيه',
+  wuzzuf: 'Wuzzuf', bayt: 'Bayt', tanqeeb: 'تنقيب', linkedin: 'LinkedIn', indeed: 'Indeed', egywork: 'منصة العمل المصرية', bulletin: 'نشرة وزارة العمل', forward: 'إعادة توجيه',
   // Every canonical role, so a new role never shows as its raw id; the short labels below override.
   ...ROLE_LABEL_AR,
   ...SANAD_TRACK_LABEL_AR,

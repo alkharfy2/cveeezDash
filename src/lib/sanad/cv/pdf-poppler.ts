@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { PdfExpectation } from './pdf-gate';
 import { normalizeVerbatim } from './verbatim';
 import { compactPdfText, normalizePdfText, PDF_BIDI_CONTROLS as CONTROLS, reverseNumericRange, yearConnectorAlternatives } from './pdf-text';
@@ -51,7 +51,21 @@ export async function extractPopplerText(pdf: Uint8Array,
   } catch { return null; }
 }
 
-export function popplerBin(name: 'pdftotext' | 'pdfinfo', env: PopplerEnv = process.env): string {
+/** Every page as a JPEG, by page number (a public document, for whoever cannot open a hundred-page PDF on a phone). */
+export async function renderPdfPages(pdf: Uint8Array, opts: { env?: PopplerEnv; poppler?: PopplerRunner; timeoutMs?: number } = {}): Promise<Map<number, Uint8Array>> {
+  return withPdfFile(pdf, async path => {
+    const folder = dirname(path);
+    await (opts.poppler ?? run)(popplerBin('pdftoppm', opts.env), ['-jpeg', '-r', '72', path, join(folder, 'page')], { ...processOptions, timeout: opts.timeoutMs ?? 120_000 });
+    const pages = new Map<number, Uint8Array>();
+    for (const file of await fs.readdir(folder)) {
+      const page = /^page-(\d+)\.jpg$/.exec(file)?.[1];
+      if (page) pages.set(Number(page), await fs.readFile(join(folder, file)));
+    }
+    return pages;
+  });
+}
+
+export function popplerBin(name: 'pdftotext' | 'pdfinfo' | 'pdftoppm', env: PopplerEnv = process.env): string {
   return env.SANAD_POPPLER_BIN ? join(env.SANAD_POPPLER_BIN, name) : name;
 }
 function version(runner: PopplerRunner, env: PopplerEnv): Promise<string> {

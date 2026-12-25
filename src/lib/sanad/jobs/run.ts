@@ -7,6 +7,7 @@
  *
  * One run cannot do it all in its four minutes, so the crons split it into waves: `core` (the first fields' searches), `workers` (#146),
  * `areas` (#159: any job, town by town) and `telegram` (#159: every channel and the labour ministry's list, every day of the week). The manual button reads Telegram and `core`.
+ * `indeed` (#162) runs every day too; `bulletin` (#160) is one issue on trial and has no cron line: it is started by hand.
  */
 
 /** The whole run must finish well inside cron.sh's 600 s curl limit (review P14). */
@@ -23,7 +24,10 @@ export function searchWindow(last: { atMs?: unknown; window?: unknown } | undefi
   return nowMs - last.atMs < 36 * 3_600_000 ? 'today' : '3days';
 }
 const REPORT = { core: 'sanad_config/collection_last_run', workers: 'sanad_config/collection_last_run_workers',
-  areas: 'sanad_config/collection_last_run_areas', telegram: 'sanad_config/collection_last_run_telegram' } as const;
+  areas: 'sanad_config/collection_last_run_areas', telegram: 'sanad_config/collection_last_run_telegram', indeed: 'sanad_config/collection_last_run_indeed',
+  bulletin: 'sanad_config/collection_last_run_bulletin' } as const;
+/** No paid search in them, and the people who ask on a Friday want Friday's jobs. */
+const FREE_WAVES: ReadonlySet<SanadRunWave> = new Set(['telegram', 'indeed', 'bulletin']);
 export type SanadRunWave = keyof typeof REPORT;
 export const isRunWave = (value: unknown): value is SanadRunWave => typeof value === 'string' && Object.hasOwn(REPORT, value);
 /** A town is read every second run day, and Friday and Saturday are off: after them the last read is four days back. */
@@ -43,7 +47,7 @@ import type { SanadSearchWindow } from './roles';
 
 export type SanadRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
-  | { ok: true; ms: number; telegram: unknown; jsearch: unknown; egywork?: unknown }
+  | { ok: true; ms: number; telegram: unknown; jsearch: unknown; egywork?: unknown; indeed?: unknown; bulletin?: unknown }
   | { ok: false; partial: true; error: 'seed_collection_failed'; ms: number; telegram: unknown; jsearch: { error: 'collection_failed' } };
 
 /** Latest completed/partial collection summary, public job counters only; no new collection. */
@@ -76,8 +80,7 @@ export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadR
   warnHolidayCoverage(now);
   const { businessWeekday } = await import('@/lib/tz');
   const weekday = businessWeekday(now);
-  // Reading the channels is free, they post every day, and the people who ask on a Friday want Friday's jobs.
-  if (!opts.manual && wave !== 'telegram') {
+  if (!opts.manual && !FREE_WAVES.has(wave)) {
     if (weekday === 'friday' || weekday === 'saturday' || holidays.has(businessYmd(now))) {
       return { ok: true, skipped: 'not_a_working_day' };
     }
@@ -90,6 +93,13 @@ export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadR
   try {
     const { collectEgywork, collectSeed, collectTelegram } = await import('@/lib/sanad/jobs/collect');
     const deadlineMs = startedAt + RUN_BUDGET_MS;
+    if (wave === 'indeed' || wave === 'bulletin') {
+      const { collectBulletin, collectIndeed } = await import('@/lib/sanad/jobs/collect-free');
+      const read = await (wave === 'indeed' ? collectIndeed : collectBulletin)({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' }));
+      const other = { skipped: 'other_wave' }, result: SanadRunResult = { ok: true, ms: Date.now() - startedAt, telegram: other, jsearch: other, [wave]: read };
+      await saveCollectionRunReport(db, result, now, { wave });
+      return result;
+    }
     const apiKeys = jsearchKeys(process.env);
     const caps = jsearchCaps(process.env, apiKeys);
     const { areaSeed, WORKER_SEED } = await import('@/lib/sanad/jobs/roles');

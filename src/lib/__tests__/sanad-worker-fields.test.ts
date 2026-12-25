@@ -18,6 +18,9 @@ for (const [title, role] of [
   ['أخصائي أمن معلومات', 'tech_security'], ['مسؤول أمن وسلامة', null], ['محاسب كاشير', 'acc_general'], ['مهندس كهرباء', 'eng_electrical'], ['مهندس صيانة', 'eng_maintenance'],
   ['Sales Representative – Driver’s License Required', 'sales_rep'], ['Quality Control Engineer', 'eng_qaqc'], ['أمين مخزن', 'scm_warehouse'],
   ['ممرضة', null], ['مدرس', null], ['صيدلي', null],
+  // The labour ministry's own names for them (#160).
+  ['مشغل إنتاج', 'trd_production'], ['فني تجميع', 'trd_production'], ['عامل جودة', 'trd_quality'], ['عامل فرز', 'trd_quality'], ['فني أول كهرباء', 'trd_electrician'], ['فني أول تكييف', 'trd_hvac'],
+  ['عامل صيانة', 'trd_mechanic'], ['عامل مكابس', 'trd_operator'], ['فني لحامات', 'trd_welder'], ['أمين مستودع', 'scm_warehouse'], ['موظف استلام', 'scm_worker'], ['مهندس ميكاترونيكس', 'eng_automation'],
 ] as const) assert.equal(classifyRole(title), role, title);
 // A word of an ordinary sentence names no job.
 for (const text of ['الإشراف على نظافة الصالات والتأكد من ترتيب المكان قبل بداية اليوم', 'الالتزام بقواعد الأمن داخل الشركة والحفاظ على المعدات في كل الأوقات']) assert.equal(classifyRole(text), null, text);

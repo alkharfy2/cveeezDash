@@ -31,6 +31,19 @@ const hasScriptBoundary = (text: string) => /(?=\p{Script=Arabic})\p{L}\.*\p{Scr
 const hasArabic = (text: string) => /(?=\p{Script=Arabic})\p{L}/u.test(text.normalize('NFKC'));
 const reverseChars = (text: string) => [...text].reverse().join('');
 const presentationForms = /[\ufb50-\ufdff\ufe70-\ufeff]/u;
+/** pdf.js as this server has to load it. The caller destroys the task. */
+export async function openPdf(pdf: Uint8Array, options: Partial<import('pdfjs-dist/types/src/display/api').DocumentInitParameters> = {}) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  // Not a static `createRequire` import: webpack parses it and compiles `.resolve` to `(void 0).resolve`, which threw
+  // in production only and failed every render closed as `unreadable` (2026-11-24). Node's own module, as pdf.js does.
+  const nodeRequire = process.getBuiltinModule('module').createRequire(join(process.cwd(), 'package.json'));
+  const root = dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
+  pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(join(root, 'legacy/build/pdf.worker.mjs')).href;
+  const task = pdfjs.getDocument({ data: new Uint8Array(pdf), verbosity: 0, isEvalSupported: false, useWorkerFetch: false,
+    disableFontFace: true, useSystemFonts: false, cMapUrl: join(root, 'cmaps').replace(/\\/g, '/') + '/',
+    cMapPacked: true, standardFontDataUrl: join(root, 'standard_fonts').replace(/\\/g, '/') + '/', ...options });
+  return { pdfjs, task };
+}
 /**
  * A whitespace item with no advance is no visible word break. Debian Chromium 156 (production) draws Arabic tashkeel
  * as its own zero-width run placed just past the next letter («تنفيذيًا», «دُكّانة»); pdf.js then steps back and
@@ -139,15 +152,8 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation, exactStrings:
     const minFontPt = expect.minFontPt ?? DEFAULT_MIN_FONT_PT;
     if (!Number.isInteger(expect.maxPages) || expect.maxPages < 1 || !Number.isFinite(minFontPt)
       || minFontPt <= 0) throw new Error('Invalid PDF expectation');
-    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    // Not a static `createRequire` import: webpack parses it and compiles `.resolve` to `(void 0).resolve`, which threw
-    // in production only and failed every render closed as `unreadable` (2026-11-24). Node's own module, as pdf.js does.
-    const nodeRequire = process.getBuiltinModule('module').createRequire(join(process.cwd(), 'package.json'));
-    const root = dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
-    pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(join(root, 'legacy/build/pdf.worker.mjs')).href;
-    task = pdfjs.getDocument({ data: new Uint8Array(pdf), verbosity: 0, isEvalSupported: false, useWorkerFetch: false,
-      disableFontFace: true, useSystemFonts: false, cMapUrl: join(root, 'cmaps').replace(/\\/g, '/') + '/',
-      cMapPacked: true, standardFontDataUrl: join(root, 'standard_fonts').replace(/\\/g, '/') + '/' });
+    const opened = await openPdf(pdf), { pdfjs } = opened;
+    task = opened.task;
     document = await task.promise;
     result.pages = document.numPages;
     if (result.pages > expect.maxPages) problems.add('too_many_pages');
