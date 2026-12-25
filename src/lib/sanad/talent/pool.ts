@@ -19,7 +19,7 @@ export const TALENT_REQUESTS = 'sanad_talent_requests';
 export const POOL_CAP = 3_000, SHARES_CAP = 500, EXPORT_CAP = 100;
 
 const FIELDS = ['subjectId', 'purge', 'gateway', 'updatedAtMs', 'state.synthetic', 'state.consent', 'state.erasureRequestedAtMs', 'state.freshStartAtMs',
-  'state.stoppedAtMs', 'state.noSharingAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers'] as const;
+  'state.stoppedAtMs', 'state.noSharingAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers', 'state.guided.cv.education'] as const;
 type PoolDoc = Pick<Conversation, 'subjectId' | 'purge' | 'gateway' | 'updatedAtMs' | 'state'>;
 export interface TalentShare { company: string; jobTitle: string; byUid: string; atMs: number; convIds: string[]; subjectIds: string[] }
 
@@ -29,11 +29,11 @@ export function talentRow(id: string, doc: Partial<PoolDoc> | undefined): Talent
   if (!doc?.gateway || !s || !p || s.synthetic || !s.consent || !sharesWithEmployers(s.consent.version)) return null;
   if (erasureActive(s, doc.purge) || s.stoppedAtMs != null || s.noSharingAtMs != null) return null;
   const facts = (type: string) => (p.facts ?? []).filter(fact => fact.type === type).map(fact => fact.valueAr).slice(0, 4);
-  const answers = s.onboarding?.answers;
+  const answers = s.onboarding?.answers, education = facts('education');
   return {
     id, track: p.track ?? null, roleIds: p.roleIds ?? [], years: p.years ?? null, governorate: answers?.residency?.governorate ?? p.governorate ?? null,
     cityText: p.cityText ?? null, militaryStatus: answers?.militaryStatus ?? p.militaryStatus ?? null, certificates: p.certificates ?? [], skills: p.skills ?? [],
-    education: facts('education'), languages: facts('language'), summaryAr: p.summaryAr ?? '', salaryFloorEgp: answers?.salaryFloorEgp ?? null,
+    education: education.length ? education : [s.guided?.cv?.education].flatMap(said => said ? [said] : []), languages: facts('language'), summaryAr: p.summaryAr ?? '', salaryFloorEgp: answers?.salaryFloorEgp ?? null,
     noticePeriod: answers?.noticePeriod ?? null, confirmed: s.profileConfirmedAtMs != null, consentAtMs: s.consent.atMs,
     lastSeenAtMs: s.lastGenuineInboundMs ?? doc.updatedAtMs ?? s.consent.atMs, gatewayConversationId: doc.gateway.conversationId ?? null, sharedWith: [],
   };

@@ -9,7 +9,10 @@ import { cairoAt } from '../sanad/alloc/config';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import { chatStyle } from '../sanad/funnel/store';
 import * as copy from '../sanad/funnel/copy';
-import { sharesWithEmployers } from '../sanad/funnel/types';
+import { sharesWithEmployers, type FunnelState } from '../sanad/funnel/types';
+import { consentNoticeVersion } from '../sanad/funnel/question-dispatch';
+import { talentRow } from '../sanad/talent/pool';
+import { talentCard } from '../sanad/talent/row';
 import * as say from '../sanad/funnel/guided-copy';
 import * as hear from '../sanad/funnel/guided-hear';
 import { cvTextAr } from '../sanad/funnel/guided';
@@ -47,7 +50,8 @@ async function approvedTexts() {
     + '• CV احترافي من مؤهلك وخبرتك، وتراجعيه بنفسك\n• وظايف جديدة توصلك هنا 5 أيام في الأسبوع\n• CV مخصوص لكل وظيفة تختاريها، ومعاه طريقة التقديم\n\n'
     + 'لو وصلك أقل من 7 وظايف، بنزوّدلك أسبوع مجانًا.\nالـ250 بتدفعيها مرة واحدة لـCVeeez مقابل الـCV والبحث. قرار التعيين عند الشركة.\n\n'
     + 'عايزة تبدئي؟ اكتبي «نبدأ».\nعايزة مدة أطول؟ اكتبي «باقات».');
-  assert.equal(await w.say('نبدأ'), 'تمام. محتاج بياناتك عشان أكتب الـCV. هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو طلبتي.\n\nلو موافقة، اختاري الطريقة:\n'
+  assert.equal(await w.say('نبدأ'), 'تمام. محتاج بياناتك عشان أكتب الـCV، وأبعت ملفك ورقمك لشركات بتوظّف.\n\n'
+    + 'هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو طلبتي. وملخص من غير اسمك ورقمك ممكن يظهر على موقعنا.\nتفاصيل الخصوصية: https://sanad.cveeez.net/privacy\n\nلو موافقة، اختاري الطريقة:\n'
     + '*الطريقة الأولى : 1️⃣* أسألك سؤال سؤال\n*الطريقة التانية : 2️⃣* أبعتلك كل الأسئلة مرة واحدة\n*الطريقة التالتة : 3️⃣* تبعتيلي CV قديم');
   assert.equal(w.state.consent, null, 'nothing is agreed before the number');
   const answers: [string, string][] = [['1', 'السؤال الأول: اسمك الثلاثي إيه؟'], ['منى علي حسن', 'السؤال التاني: سنّك كام؟'], ['26', 'السؤال التالت: ساكنة فين؟ اكتبي المنطقة والمحافظة.'],
@@ -234,17 +238,33 @@ async function nothingPromised() {
   console.log('✓ housing, transport and hours are never promised');
 }
 
-/** The guided question names no companies (#166 needs a yes that does): nothing of theirs is shared, and what they are told says exactly that. */
+/** The question names the companies (the owner approved the words on 2026-12-25), so a yes to it opens the pool (#166), and a no to the sharing closes it alone. */
 async function privacyAndCompanies() {
+  const inPool = (state: FunnelState) => talentRow('c1', { subjectId: 'x', purge: null, updatedAtMs: 0, gateway: { conversationId: 'g', session: 's' } as never, state });
   const { c } = await toOffer(); await c.say('نبدأ');
-  for (const said of ['خصوصية', 'بياناتي بتروح فين', 'هتعملوا ايه بالبيانات']) { const text = await c.say(said); has(text, copy.PRIVACY_DETAILS_JOBS_ONLY, 'رقم الطريقة'); lacks(text, 'شركات بتوظّف', '1️⃣ موافق'); }
-  const kept = await c.say('ماتبعتوش ملفي لشركات'); has(kept, copy.NO_SHARING, 'رقم الطريقة'); lacks(kept, '1️⃣ موافق'); assert.ok(c.state.noSharingAtMs); assert.equal(c.state.consent, null);
-  has(await c.say('1'), 'السؤال الأول'); assert.equal(sharesWithEmployers(c.state.consent!.version), false, 'a yes to this question never opens the talent pool');
-  const middle = await c.say('ماتبعتوش رقمي لشركات'); has(middle, copy.NO_SHARING, 'اسمك'); assert.equal(c.state.guided!.cv?.name, undefined, 'and it is nobody\'s name');
-  has(await c.say('خصوصية'), copy.PRIVACY_DETAILS_JOBS_ONLY, 'اسمك'); has(await c.say('منى علي حسن'), 'السؤال التاني');
-  const early = chat(); await early.say('السلام عليكم'); const before = await early.say('خصوصية'); has(before, copy.PRIVACY_DETAILS_JOBS_ONLY); lacks(before, 'شركات بتوظّف');
-  const no = (await toOffer()).c; await no.say('نبدأ'); await no.say('مش موافقة'); const after = await no.say('خصوصية'); has(after, copy.PRIVACY_DETAILS_JOBS_ONLY); lacks(after, 'شركات بتوظّف');
-  console.log('✓ privacy: what holds for them, and no company ever gets their file');
+  for (const said of ['خصوصية', 'بياناتي بتروح فين', 'هتعملوا ايه بالبيانات']) { const text = await c.say(said); has(text, copy.PRIVACY_DETAILS, 'رقم الطريقة'); lacks(text, '1️⃣ موافق'); }
+  has(await c.say('1'), 'السؤال الأول'); assert.equal(c.state.consent!.version, 'consent-g2'); assert.ok(sharesWithEmployers('consent-g2')); assert.equal(inPool(c.state), null, 'nothing to show before the answers');
+  for (const said of ['منى علي حسن', '26', 'طوخ، القليوبية', 'معهد فني 2021', 'لسه مشتغلتش']) await c.say(said);
+  if (!c.state.profile) await c.say('01000000009');
+  const row = inPool(c.state)!; assert.ok(row, 'the answers make a candidate'); assert.deepEqual(row.education, ['معهد فني 2021']); assert.equal(row.governorate, 'qalyubia');
+  const card = JSON.stringify(talentCard(row, 'a'.repeat(24))); for (const hers of ['منى', 'طوخ', '01000000009', 'معهد']) assert.ok(!card.includes(hers), hers);
+  has(await c.say('ماتبعتوش رقمي لشركات'), copy.NO_SHARING); assert.equal(inPool(c.state), null); has(await c.say('خصوصية'), copy.PRIVACY_DETAILS_JOBS_ONLY);
+  // Said at the question itself: the data is still theirs to give for the CV.
+  const keeps = (await toOffer()).c; await keeps.say('نبدأ');
+  const kept = await keeps.say('ماتبعتوش ملفي لشركات'); has(kept, copy.NO_SHARING, 'رقم الطريقة'); lacks(kept, '1️⃣ موافق'); assert.ok(keeps.state.noSharingAtMs); assert.equal(keeps.state.consent, null);
+  has(await keeps.say('1'), 'السؤال الأول'); assert.ok(keeps.state.noSharingAtMs); has(await keeps.say('خصوصية'), copy.PRIVACY_DETAILS_JOBS_ONLY, 'اسمك');
+  const middle = await keeps.say('ماتبعتوش رقمي لشركات'); has(middle, copy.NO_SHARING, 'اسمك'); assert.equal(keeps.state.guided!.cv?.name, undefined, 'and it is nobody\'s name');
+  has(await keeps.say('منى علي حسن'), 'السؤال التاني');
+  const early = chat(); await early.say('السلام عليكم'); has(await early.say('خصوصية'), copy.PRIVACY_DETAILS);
+  const no = (await toOffer()).c; await no.say('نبدأ'); await no.say('مش موافقة'); assert.equal(no.state.consent, null); has(await no.say('خصوصية'), copy.PRIVACY_DETAILS);
+  // Asked with the first wording, answered after the new one went live: they agreed to what they read.
+  const first = 'محتاج بياناتك عشان أكتب الـCV. هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو طلبتي.';
+  assert.equal(consentNoticeVersion(`تمام. ${first}\n\nلو موافقة، اختاري الطريقة:`), 'consent-g1'); assert.equal(sharesWithEmployers('consent-g1'), false);
+  const old = (await toOffer()).c; await old.say('نبدأ'); old.state.processingNotice!.version = 'consent-g1';
+  has(await old.say('خصوصية'), copy.PRIVACY_DETAILS_JOBS_ONLY); has(await old.say('1'), 'السؤال الأول'); assert.equal(old.state.consent!.version, 'consent-g1');
+  for (const f of [false, true]) for (const hasFile of [false, true]) { const text = say.methodAr(hasFile, f);
+    assert.equal(consentNoticeVersion(`تمام. ${text}`), 'consent-g2'); assert.equal(consentNoticeVersion(text.replace(' ورقمك لشركات', ' لشركات')), null, 'other words are not this notice'); }
+  console.log('✓ privacy and companies: the yes that names them, the no to them alone, and the first wording');
 }
 
 async function classicStaysAndSmallRules() {
@@ -264,6 +284,8 @@ async function classicStaysAndSmallRules() {
     assert.equal(copy.isOfferQuestion(text), false, text);
   assert.equal(hear.saidYears('سنتين'), 2); assert.equal(hear.saidYears('عندي 25 سنة'), null); assert.equal(hear.saidAge('عندي 25 سنة'), 25); assert.equal(hear.listedYears('كاشير، سنة، القاهرة'), 1); assert.equal(hear.listedYears('كاشير، 25، القاهرة'), null);
   for (const [said, field] of [['عايزة شغل تمريض من غير خبرة في القليوبية', 'تمريض'], ['مدرسة رياض اطفال، سنتين، طنطا', 'مدرسة رياض اطفال'], ['حلاق ٣ سنين اسكندرية', 'حلاق']] as const) assert.equal(hear.closedField(said), field);
+  for (const said of ['لسه مشتغلتش', 'ما اشتغلتش قبل كده', 'مشتغلتش خالص', 'انا لسه ماشتغلتش', 'عمري ما اشتغلت']) assert.ok(hear.neverWorked(said), said);
+  for (const said of ['ما اشتغلتش غير في محل هدوم', 'لسه مشتغلتش بس اتدربت في صيدلية', 'اشتغلت كاشير', 'كاشير']) assert.ok(!hear.neverWorked(said), said);
   assert.equal(say.firstNameAr('عبد الرحمن علي'), 'عبد الرحمن'); has(cvTextAr({ jobs: [] }, 'كاشير'), 'لسه مشتغلش');
   console.log('✓ the classic conversation, the draw, the reminder guard and the short answers');
 }
