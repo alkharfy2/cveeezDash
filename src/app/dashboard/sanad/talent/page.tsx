@@ -111,7 +111,7 @@ export default function SanadTalentPage() {
             {r.note && <p>{r.note}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {r.convIds.length > 0 && <Button size="sm" onClick={() => { setF(NO_FILTERS); setPicked(new Set(r.convIds.filter(id => data.rows.some(row => row.id === id)))); setCompany(r.company); setJobTitle(r.jobTitle); }}>اختار الـ {r.convIds.length} اللي طلبهم</Button>}
+            {r.convIds.length > 0 && <Button size="sm" onClick={() => { setF(NO_FILTERS); setPicked(new Set(r.convIds.filter(id => data.rows.some(row => row.id === id)))); setCompany(r.company); setJobTitle(r.jobTitle); }}>اختار اللي طلبهم ({r.convIds.length})</Button>}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'request', id: r.id, status: 'done' }, 'الطلب اتقفل.')}>خلّصته</Button>
           </div>
         </li>)}</ul>
@@ -190,7 +190,7 @@ export default function SanadTalentPage() {
 
     <Dialog open={sending} onOpenChange={setSending}>
       <DialogContent dir="rtl">
-        <DialogHeader><DialogTitle>ملف لشركة ({picked.size})</DialogTitle>
+        <DialogHeader className="text-start sm:text-start"><DialogTitle>ملف لشركة ({picked.size})</DialogTitle>
           <DialogDescription>الملف فيه الاسم والموبايل والخبرة. بنسجل مين اتبعت لمين عشان نقدر نرد لو حد سأل.</DialogDescription></DialogHeader>
         <Field label="اسم الشركة"><Input value={company} maxLength={120} onChange={e => setCompany(e.target.value)} /></Field>
         <Field label="الوظيفة (اختياري)"><Input value={jobTitle} maxLength={120} onChange={e => setJobTitle(e.target.value)} /></Field>
