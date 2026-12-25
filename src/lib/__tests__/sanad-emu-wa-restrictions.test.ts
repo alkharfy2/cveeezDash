@@ -30,7 +30,8 @@ async function main() {
     const queue = async (c: typeof a, kind: 'reply' | 'proactive', index = 0) => {
       const ref = db.collection('sanad_outbox').doc(`hold-${++serial}`);
       const entry: SanadOutboxEntry = { id: ref.id, convId: c.convId, gatewayConversationId: c.gatewayId, session, kind,
-        text: 'Synthetic message', ownerSeq: 1, createdAtMs: clock - 1000 + index, triggerAtMs: clock - 1000,
+        text: `Synthetic message ${serial}`, ownerSeq: 1, // Its own words: the same words twice are sent once (#174).
+        createdAtMs: clock - 1000 + index, triggerAtMs: clock - 1000,
         turnKey: ref.id, index, notBeforeMs: clock - 1000, attempts: 0, lease: null, status: 'queued' };
       await ref.set(entry); return ref;
     };
