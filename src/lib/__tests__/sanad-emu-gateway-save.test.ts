@@ -72,6 +72,18 @@ async function main() {
     const deps = { db, assignConversation, supersedeGatewaySuggestions: async () => {} };
     const saveWithGate = (env: WahaWebhookEnvelope<WahaMessagePayload>, gate = live) => save(env, { sanadGate: async () => gate });
 
+    await scenario('#166: a no to the sharing counts in a chat that staff hold', async () => {
+      for (const [body, owner, refused] of [['ماتبعتوش ملفي لشركات', 'human', true], ['ابعتوا ملفي لشركات', 'human', false], ['ماتبعتوش ملفي لشركات', 'sanad', false]] as const) {
+        const env = envelope({ body }), r = refs(env), subjectId = 'subject-' + randomUUID(), convId = conversationIdFor('gateway', r.convId);
+        await r.conv.set({ sanad: { ...owned(), owner, protected: true } });
+        await track('sanad_conversations', convId).set({ subjectId });
+        const no = track('sanad_talent_optouts', convId);
+        assert.ok((await saveWithGate(env)).saved);
+        const saved = (await no.get()).data();
+        if (refused) assert.deepEqual(saved, { out: true, subjectId, byUid: 'customer', atMs: NOW });
+        else assert.equal(saved, undefined, owner === 'sanad' ? 'the funnel answers and records it' : body);
+      }
+    });
     await scenario('STOP: pasted control phrases do not suppress or revoke; explicit commands still do', async () => {
       for (const command of ['delete my data', 'stop messages', 'stop please', 'بطل']) {
         const env = envelope({ body: 'محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo. '.repeat(3) + `"${command}"` });

@@ -11,10 +11,10 @@ import { SANAD_CONVERSATIONS_COLLECTION, type Conversation } from '../funnel/sto
 import { SHARING_NOTICE_VERSIONS, sharesWithEmployers } from '../funnel/types';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL } from '../match/reasons';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
+import { TALENT_OPTOUTS, type TalentOptOut } from './optout';
 import { MILITARY_LABEL_AR, NOTICE_LABEL_AR, talentCard, yearsAr, type TalentCard, type TalentRow } from './row';
 
 export const TALENT_SHARES = 'sanad_talent_shares';
-export const TALENT_OPTOUTS = 'sanad_talent_optouts';
 export const TALENT_REQUESTS = 'sanad_talent_requests';
 export const POOL_CAP = 3_000, SHARES_CAP = 500, EXPORT_CAP = 100;
 
@@ -112,7 +112,8 @@ export async function exportTalent(db: Firestore, input: { ids: string[]; compan
 export async function setTalentOut(db: Firestore, input: { id: string; out: boolean; byUid: string; nowMs: number }): Promise<boolean> {
   const conv = await db.collection(SANAD_CONVERSATIONS_COLLECTION).doc(input.id).get();
   if (!conv.exists) return false;
-  await db.collection(TALENT_OPTOUTS).doc(input.id).set({ out: input.out, subjectId: subjectOf(conv), byUid: input.byUid, atMs: input.nowMs });
+  const optOut: TalentOptOut = { out: input.out, subjectId: subjectOf(conv), byUid: input.byUid, atMs: input.nowMs };
+  await db.collection(TALENT_OPTOUTS).doc(input.id).set(optOut);
   return true;
 }
 

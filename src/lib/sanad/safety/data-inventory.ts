@@ -68,7 +68,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_review_accesses: { rule: 'proof', note: 'Reviewer detail access: staff uid, application id, subject id, atMs only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },
   sanad_suppressed_inboxes: { rule: 'proof', note: 'Keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decisions. No customer content.' },
   sanad_talent_shares: { rule: 'proof', note: 'Which people were sent to which company: company and job title typed by staff, conversation and subject ids, staff uid, time. No customer content; needed to answer «مين خد بياناتي؟».' },
-  sanad_talent_optouts: { rule: 'proof', note: 'Taken out of the talent pool by staff: conversation id, subject id, staff uid, time.' },
+  sanad_talent_optouts: { rule: 'proof', note: 'Taken out of the talent pool by staff, or by their own words in a chat that staff hold: conversation id, subject id, staff uid or «customer», time.' },
   // ── Business records ──────────────────────────────────────────────────────────────────────────────────
   sanad_talent_requests: { rule: 'record', note: 'A company asked for candidates on cveeez.net: the company contact it typed, the job, and conversation/subject ids of the cards. No customer content.' },
   sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
