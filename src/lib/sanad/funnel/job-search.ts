@@ -6,6 +6,7 @@ import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatch
 import { titleAsksEnglish, titleSpecializations } from '../jobs/specializations';
 import type { SanadSkillId } from '../jobs/vocab';
 import type { SanadMatchJob } from '../match/types';
+import { postGender, uniquePosts, type PostGender } from '../match/post-identity';
 import { titleNamesAbroad } from '../match/requirements';
 import { customerPlace } from './customer-place';
 import type { Avoid, JobSearch } from './types';
@@ -413,6 +414,22 @@ function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
     && asked.every(id => id === 'lang_english' || !!query.languages?.includes(id));
 }
 
+const FOR_SOMEONE = /(?:^| )ل(?:ابني|بنتي|بنت|ولد|اخويا|اختي|اخي|جوزي|زوجي|مراتي|زوجتي|والدي|والدتي|ولدي|ماما|بابا|قريبي|قريبتي|صاحبي|صاحبتي|صديقي|صديقتي|خطيبي|خطيبتي|حد|واحد|واحده)(?= |$)/u;
+const SAYS_FEMALE = new RegExp([
+  '(?:^| )و?(?:عايزه|عاوزه|محتاجه)(?: \\S+){0,2} (?:شغل|شغلانه|وظيفه|فرصه|عمل|اشتغل)(?= |$)',
+  '(?:^| )(?:انا|اني) (?:ست|بنت|انسه|مدام|سيده|ارمله|مطلقه|خريجه|حاصله|طالبه|متزوجه|متجوزه|ربه|ام|موظفه|عامله|سكرتيره|شغاله|كنت (?:موظفه|عامله|سكرتيره|شغاله|مشرفه|مندوبه|بايعه))(?= |$)',
+  '(?:^| )(?:شغل|وظيفه|وظايف|فرصه) (?:للسيدات|للبنات|للستات|سيدات|بنات|ستات)(?= |$)',
+  '^(?:انثي|بنت|انسه|ست|(?:عامله|موظفه) \\S+)$',
+].join('|'), 'u');
+const SAYS_MALE = /(?:^| )(?:انا|اني) (?:راجل|رجل|شاب|ولد|ذكر)(?= |$)|^(?:ذكر|راجل|رجل)$|(?:^| )(?:اديت|خلصت|مخلص|منهي|انهيت|معفي)(?: من)? (?:ال)?(?:جيش|تجنيد|خدمه العسكريه|خدمه عسكريه)(?= |$)/u;
+/** Said in their own words, or null. The masculine is what most people write whoever they are, so «عايز شغل» says nothing. */
+export function saidGender(text: string): PostGender | null {
+  const t = words(text);
+  if (FOR_SOMEONE.test(t)) return null;
+  const female = SAYS_FEMALE.test(t), male = SAYS_MALE.test(t);
+  return female === male ? null : female ? 'female' : 'male';
+}
+
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
 export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>, anywhere = false): SanadMatchJob[] {
   const { field, place } = query;
@@ -423,14 +440,17 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
   const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
+  // «ذكور فقط» comes after the posts open to both while we do not know who is asking.
+  const open = (job: SanadMatchJob) => Number(!!query.gender || !postGender(job));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
-  const found = jobs.filter(job => job.eligible && !avoidsJob(query.avoid, job) && roleFits(query, job) && languageFits(query, job)
+  const found = uniquePosts(jobs.filter(job => job.eligible && !avoidsJob(query.avoid, job) && (!query.gender || (postGender(job) ?? query.gender) === query.gender)
+     && roleFits(query, job) && languageFits(query, job)
     && (query.remoteOnly ? isRemoteTitle(job.title) && !job.place.nonEgypt
       : anywhere ? !!far.get(job.vacancyId) : placeMatches(place, { ...job.place, matched: [] }))
     && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title) && !isJobDigest(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
-    .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)
-      || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));
+    .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a) || open(b) - open(a)
+      || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId)), job => job);
   if (!query.any) return found;
   // «أي حاجة»: one from each field in turn, so three call-center posts never hide the rest.
   const byTrack = ENTRY_TRACKS.map(track => found.filter(job => job.track === track));
