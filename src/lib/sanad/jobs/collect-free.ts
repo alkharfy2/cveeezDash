@@ -37,8 +37,12 @@ export async function collectIndeed(deps: FreeRunDeps): Promise<Stored & { pages
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
 export interface BulletinRun extends Stored { issue: number; companies: number; skipped: { page: number; why: BulletinSkip }[]; images: number; seconds: Record<string, number> }
 
+/** Puts one page's picture where anyone can open it and answers with its address. It is handed in by the cron route: Sanad holds customers' CVs, so
+ * nothing in it can reach the public bucket by itself (PLAN S12). */
+export type PublishPicture = (name: string, jpeg: Uint8Array) => Promise<string>;
+
 export async function collectBulletin(deps: FreeRunDeps & { issue?: BulletinIssue; render?: (pdf: Uint8Array) => Promise<Map<number, Uint8Array>>;
-  /** Puts one page's picture where anyone can open it and answers with its address. */ publish?: (name: string, jpeg: Uint8Array) => Promise<string> }): Promise<BulletinRun | { error: string }> {
+  publish?: PublishPicture }): Promise<BulletinRun | { error: string }> {
   const { BULLETIN_ISSUE, bulletinPostings, bulletinSheets, readBulletin } = await import('../sources/labour-bulletin');
   const issue = deps.issue ?? BULLETIN_ISSUE, seconds: Record<string, number> = {};
   let last = Date.now();
@@ -60,10 +64,11 @@ export async function collectBulletin(deps: FreeRunDeps & { issue?: BulletinIssu
 
   // The customer's link opens the company's own page of the bulletin, with its number and address, not a hundred-page PDF. Without the picture: the PDF.
   const pictures = new Map<number, string>(), errors: string[] = [];
-  try {
+  const { publish } = deps;
+  if (publish) try {
     const images = await (deps.render ?? (async bytes => (await import('../cv/pdf-poppler')).renderPdfPages(bytes)))(pdf);
     lap('render');
-    const queue = pages.filter(page => images.has(page.page)), publish = deps.publish ?? publishPicture;
+    const queue = pages.filter(page => images.has(page.page));
     await Promise.all(Array.from({ length: 6 }, async () => {
       for (let page = queue.shift(); page; page = queue.shift()) {
         const url = await publish(`${issue.number}/${String(page.page).padStart(3, '0')}.jpg`, images.get(page.page)!).catch(() => null);
@@ -77,13 +82,4 @@ export async function collectBulletin(deps: FreeRunDeps & { issue?: BulletinIssu
   const stored = await store(deps, 'bulletin', raws, errors);
   lap('store');
   return { ...stored, issue: issue.number, companies: pages.length, skipped, images: pictures.size, seconds };
-}
-
-async function publishPicture(name: string, jpeg: Uint8Array): Promise<string> {
-  const { PutObjectCommand } = await import('@aws-sdk/client-s3');
-  const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
-  if (!R2_PUBLIC_URL) throw new Error('no public address');
-  const Key = `sanad/labour-bulletin/${name}`;
-  await r2Client.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key, Body: jpeg, ContentType: 'image/jpeg', CacheControl: 'public, max-age=31536000' }));
-  return `${R2_PUBLIC_URL}/${Key}`;
 }

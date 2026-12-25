@@ -62,7 +62,7 @@ let running = false;
  * `manual` skips only the working-day gate (the owner's test button). The enable flags, the monthly cap, the
  * provider's own quota and the per-day search cache all still apply.
  */
-export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadRunWave } = {}): Promise<SanadRunResult> {
+export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadRunWave; publishPicture?: import('./collect-free').PublishPicture } = {}): Promise<SanadRunResult> {
   const wave = opts.wave ?? 'core';
   const startedAt = Date.now();
   const { getSanadRuntime } = await import('@/lib/sanad/config');
@@ -95,7 +95,8 @@ export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadR
     const deadlineMs = startedAt + RUN_BUDGET_MS;
     if (wave === 'indeed' || wave === 'bulletin') {
       const { collectBulletin, collectIndeed } = await import('@/lib/sanad/jobs/collect-free');
-      const read = await (wave === 'indeed' ? collectIndeed : collectBulletin)({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' }));
+      const run = { db, nowMs: now, deadlineMs, holidays };
+      const read = await (wave === 'indeed' ? collectIndeed(run) : collectBulletin({ ...run, publish: opts.publishPicture })).catch(() => ({ error: 'collection_failed' }));
       const other = { skipped: 'other_wave' }, result: SanadRunResult = { ok: true, ms: Date.now() - startedAt, telegram: other, jsearch: other, [wave]: read };
       await saveCollectionRunReport(db, result, now, { wave });
       return result;
