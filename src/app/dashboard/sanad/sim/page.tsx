@@ -40,7 +40,7 @@ const EVENT: Record<string, string> = {
   onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
 };
 const REASON: Record<string, string> = {
-  ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',
+  ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', linkedin_request: 'طلب LinkedIn', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',
   mixed: 'طلب مختلط', no_track: 'خارج التخصصات', subscribe: 'اشتراك', price: 'سعر الاشتراك', payment: 'دفع', paywall_media: 'مرفق بعد المعاينة',
   distress: 'كلام عن إيذاء النفس', unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة السيرة', preview_failed: 'تعذر المعاينة',
   master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',

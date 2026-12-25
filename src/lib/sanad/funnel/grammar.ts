@@ -541,7 +541,15 @@ const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل c
 const noCv = list('معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · مش معايه cv · مش معاي cv · مش معانا cv · معييش cv · معيش cv · ممعيش cv · مفيش cv · مفيش عندي cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه · مش معايا سيره ذاتيه · مش معايه سيره ذاتيه · لسه معملتش cv · لسه ما عملتش cv · معملتش cv · i dont have a cv · i don t have a cv · no cv · dont have a cv');
 const bothExact = list('الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت');
 const routingPrices = list('بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price');
-export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
+const LINKEDIN = '(?:ال)?(?:لينكد|لنكد|لينكيد|لنكيد) ?(?:ان|ين|اين)|linked ?in';
+/** «لينكدإن» alone is what Sanad tells them to write; longer, they must ask for the profile itself, not for jobs found there. */
+const linkedinOnly = new RegExp(`^(?:[1-5] )?(?:${LINKEDIN})$`, 'u');
+const linkedinOrder = new RegExp(`(?:^| )(?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|ممكن|اعمل|اعملي|اعمللي|تعملي|تعمللي|تعملولي|عمل|انشاء|اظبط|اظبطلي|ظبطلي|تظبيط|تظبطلي|تظبطولي|اعدل|تعديل|تحسين|احسن|بكام|كام|سعر|تكلفه)(?: (?:لي|علي|ال)?(?:بروفايل|البروفايل|بروفايلي|حساب|حسابي|الحساب|صفحه|صفحتي|ملف|ملفي)(?: (?:علي|في|ع))?)? (?:${LINKEDIN})(?= |$)`, 'u');
+export const wantsLinkedin = (text: string): boolean => {
+  const t = normalizeLoose(text);
+  return linkedinOnly.test(t) || !/https?:|www\.|linkedin\.com/iu.test(text) && t.split(' ').length <= 14 && linkedinOrder.test(t);
+};
+export type RoutingIntent = 'job' | 'linkedin' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
 /** «بدوّرعلى شغل», «ببددوّر على شغل»: the ad's own text retyped with a lost space or a doubled letter. */
 const gluedJob = (text: string): boolean => /^[12]?(?:انا)?بدور(?:علي|ع)(?:شغل|وظيفه|عمل(?![اي]))/u.test(normalizeLoose(text).replace(/\s+/gu, '').replace(/(.)\1+/gu, '$1'));
 /** «مش محتاج منكم شغل»: the whole message turns a job down. */
@@ -550,6 +558,7 @@ export function routingIntent(text: string): RoutingIntent | null {
   text = text.replace(/^(\s*[12١٢۱۲])(?=\p{L})/u, '$1 '); // «1ابحث عن شغل»
   if (phrase(text, noCv)) return 'no_cv';
   if (exact(text, bothExact) || phrase(text, listBoth)) return 'both';
+  if (!phrase(text, cvCreate) && wantsLinkedin(text)) return 'linkedin';
   if (phrase(text, routingPrices) || exact(text, barePrice)) return 'price';
   const job = !refusesJob(text) && (phrase(text, jobs) || exact(text, bareJob) || phrase(text, list('بدور ع شغل · بدور ع وظيفة · بدور ع وظيفه · شغل من البيت · مش لاقي شغل · مش لاقيه شغل')) || gluedJob(text));
   const cv = phrase(text, cvCreate) || exact(text, bareCv);

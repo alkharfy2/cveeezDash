@@ -11,7 +11,7 @@ import { evaluateConversationReviews } from '../server/conversation-review-worke
 import { flattenTranscript, mediaFromMessages } from '../cv-harvest/sources';
 
 async function main() {
-  const cv = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
+  const cv = ['cv_request', 'linkedin_request', 'both', 'no_cv', 'price_cv', 'mixed'];
   assert.deepEqual(Object.keys(SANAD_HANDOFF_SYNTHETIC_INBOUND).sort(), [...cv].sort());
   for (const reason of [...cv, 'subscribe', 'price', 'payment', 'paywall_media', 'unknown']) {
     for (const priority of ['normal', 'high'] as const) {

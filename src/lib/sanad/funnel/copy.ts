@@ -140,10 +140,11 @@ export const ON_SITE_INSTEAD = 'لو يناسبك شغل من مقر الشرك�
 export const ON_SITE_FIELD = 'لو يناسبك شغل من مقر الشركة، ابعت رقم مجالك ومعاه مدينتك:\n' + JOB_FIELDS_MENU;
 /** «Storekeeper (أمين مخزن)»: most titles are posted in English and customers asked «ابعتها بالعربي». */
 const bilingualTitle = ({ titleAr, roleAr }: Pick<JobSuggestion, 'titleAr' | 'roleAr'>): string => roleAr && !/[\u0621-\u064A]/u.test(titleAr) ? `${titleAr} (${roleAr})` : titleAr;
+const onlyForAr = ({ onlyFor }: Pick<JobSuggestion, 'onlyFor'>): string => onlyFor ? onlyFor === 'female' ? ' (للسيدات بس)' : ' (للرجال بس)' : '';
 /** The list only. Bullets, not numbers: after it «1» answers the consent question and nothing else. */
 export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = false, any = false, afterPreview = false }: JobListKind = {}): string {
   if (!items) return SEARCH_UNAVAILABLE;
-  const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
+  const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${onlyForAr(item)}`);
   const body = !lines.length ? remoteOnly ? REMOTE_NONE : any ? 'ملقيتش وظايف مناسبة قريبة منك دلوقتي 🙏' : 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
     : [remoteOnly ? 'الفرص دي مكتوب في عنوانها إنها عن بُعد 👇'
       : items[0].elsewhere ? 'مفيش فرص قريبة منك في المجال ده دلوقتي 🙏 دي فرص في القاهرة والجيزة لو يناسبك الانتقال 👇'
@@ -584,7 +585,7 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     // Bullets: under it, «1» and «2» choose the offer.
-    text += `\n\n▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
+    text += `\n\n▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${onlyForAr(item)}${item.fresh ? ' 🆕' : ''}`;
     const reason = item.asksEnglish ? PREVIEW_ASKS_ENGLISH : item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
@@ -599,7 +600,7 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
   return (text + (n > 1 ? '\n' + PREVIEW_FOOTER : '')).slice(0, displayLimits.message);
 }
 
-export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
+export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'linkedin_request', 'both', 'no_cv', 'price_cv', 'mixed'];
 export const HIGH_PRIORITY_REASONS: readonly HandoffReason[] = ['subscribe', 'price', 'payment', 'paywall_media', 'distress'];
 export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): string {
   if (reason === 'ad_lead' || reason === 'moderator') return '';

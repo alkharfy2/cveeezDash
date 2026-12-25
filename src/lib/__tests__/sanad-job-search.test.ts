@@ -38,7 +38,7 @@ const jobs = [
   job('wrong_field', { title: 'مهندس مدني' }),
   job('related', { title: 'محاسب تكاليف' }),
   job('commute', { governorate: 'giza' }),
-  job('older', { earliestMs: now - 2 * hour }),
+  job('older', { earliestMs: now - 2 * hour, employerNameKeys: ['another company'] }),
   job('newer', {}),
   // Campaign 2026-12-21 title guards: a foreign city in the title, a post sentence as the title.
   job('miami', { title: 'Accountant - Miami/South Florida' }),

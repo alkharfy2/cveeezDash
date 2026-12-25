@@ -1,5 +1,6 @@
 export const SANAD_HANDOFF_SYNTHETIC_INBOUND = {
   cv_request: 'عايز أعمل CV',
+  linkedin_request: 'عايز أظبط بروفايلي على LinkedIn',
   both: 'عايز أعمل CV وبدوّر على شغل كمان',
   no_cv: 'معنديش CV وعايز أعمل واحد',
   price_cv: 'بكام الـ CV؟',

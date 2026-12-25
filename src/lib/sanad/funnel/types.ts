@@ -22,6 +22,7 @@ import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
 import type { SalesAnswer, SalesQuestion } from './sales-answer';
 import type { Governorate, Metro } from '../jobs/places';
+import type { PostGender } from '../match/post-identity';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
 import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
@@ -201,10 +202,12 @@ export interface JobSearch {
   languages?: SanadSkillId[];
   arabicOnly?: boolean;
   avoid?: Avoid;
+  /** Only from their own words («عايزة شغل», «أنا راجل»), never from the name: a list leaves out posts for the other one. */
+  gender?: PostGender;
 }
 /** Work the customer turned down in their own words. It never comes back unless they ask for it. */
 export interface Avoid { tracks?: SanadTrack[]; roleIds?: SanadRoleId[]; /** Titles that ask for English. */ english?: boolean }
-export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr'> & {
+export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr' | 'onlyFor'> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean };
 
@@ -231,6 +234,7 @@ export type HandoffReason =
   | 'human_request'      // the customer explicitly asked to speak to a person
   | 'ad_lead'            // a CVeeez ad conversation: sales, no Sanad message (F1, V3)
   | 'cv_request'         // wants a CV made (E3)
+  | 'linkedin_request'   // wants a LinkedIn profile made or fixed
   | 'both'               // «الاتنين»
   | 'no_cv'              // «معنديش CV»
   | 'price_cv'           // «بكام» before routing — a CV price question
@@ -309,13 +313,18 @@ export interface FunnelState {
     /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
     kindAsked?: boolean;
     /** The vacancy read failed: their next message runs the same search again. */
-    retry?: boolean; /** The one-line answers they heard in this search: each once, then the message counts as not understood. */ told?: ('field' | 'place' | 'near' | 'wait')[] }) | null;
+    retry?: boolean; /** The one-line answers they heard in this search: each once, then the message counts as not understood. */ told?: ('field' | 'place' | 'near' | 'wait')[];
+    /** Who the restricted posts of the last list were for: «أنا راجل» under «للسيدات بس» gets a new list. */
+    onlyFor?: PostGender[] }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
   /** The field they searched in before consent; used when their CV itself names none of the fields Sanad searches. */
   wantedField?: JobSearch['field'] | null;
   /** They searched for work from home before consent: the three free matches put it first. */
   wantedRemote?: boolean;
+  /** Said before the card in their own words («عايزة شغل», «أنا راجل»), never read from the name. Searches leave out posts for the other one; it is never a CV fact,
+   * and what the confirmed card says wins. */
+  heardGender?: PostGender | null;
   /** Work they turned down («مش عايز مبيعات», «عربي بس»). */
   avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
@@ -557,6 +566,8 @@ export interface PreviewItem {
   asksEnglish?: true;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
+  /** The post takes men only or women only, and we do not know which one is reading. */
+  onlyFor?: PostGender;
 }
 
 export interface PreviewResult {
