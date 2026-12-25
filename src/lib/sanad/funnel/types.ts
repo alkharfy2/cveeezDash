@@ -209,7 +209,9 @@ export interface JobSearch {
 export interface Avoid { tracks?: SanadTrack[]; roleIds?: SanadRoleId[]; /** Titles that ask for English. */ english?: boolean }
 export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr' | 'onlyFor'> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
-  elsewhere?: boolean };
+  elsewhere?: boolean;
+  /** #165: not there either: the nearest governorates that have it. Always together with `elsewhere`. */
+  farther?: boolean };
 
 export type FunnelStage =
   | 'new'          // nothing handled yet
@@ -308,6 +310,8 @@ export interface FunnelState {
     menu?: QuestionDispatch | null;
     /** They were told there is no home work in their field; a city after that means on-site is fine. */
     remoteNone?: boolean;
+    /** Told that this field opened, and nothing of it shown yet (#165): «تمام» runs the search. */
+    unseen?: true;
     /** The talent-network referral was sent: the next outside field gets the short answer. */
     outside?: boolean;
     /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
@@ -340,7 +344,7 @@ export interface FunnelState {
   cvInvited?: boolean;
   salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean; /** A hard situation: no invitation follows. */ quiet?: boolean }[];
   /** The field and the city they named at the offer: the next search there starts from them, and the staff note carries them. */
-  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>>;
+  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>> & { /** Told that this field opened, and nothing of it shown yet (#165): their own city is the search, not a complaint about the last one. */ unseen?: true };
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
