@@ -41,7 +41,7 @@ async function vacancy(db: Firestore, opts: { kit?: boolean; conflict?: boolean;
   const members = { [sourcePostingId]: email, ...(opts.kit ? { [kitId]: kit } : {}), ...(opts.conflict ? { [otherId]: email } : {}) };
   await db.doc(`sanad_employers/${employerId}`).set({ provisional: false });
   await db.doc(`sanad_vacancies/${vacancyId}`).set({ title: 'محاسب تجريبي', employerId, roleId: 'acc_general', track: 'accounting',
-    employerNameKeys: opts.confidential ? [] : ['synthetic employer'], confidential: opts.confidential === true,
+    employerNameKeys: opts.confidential ? [] : [`synthetic employer ${employerId}`], confidential: opts.confidential === true,
     governorate: 'cairo', metro: 'greater_cairo', nonEgypt: false, placeConflict: false, seniority: 'mid_3_5',
     eligible: true, eligibleEmail: true, eligibleKit: opts.kit === true, ambiguousIdentity: false,
     lastSeenMs: nowMs, earliestMs: nowMs - 3_600_000, skills: ['excel'], members,

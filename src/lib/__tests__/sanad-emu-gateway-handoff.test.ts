@@ -56,7 +56,7 @@ async function main() {
     const id = prefix + '_' + ++serial, gatewayId = id + '_gateway', inboundId = 'in_' + serial;
     const handoffId = id + '_' + inboundId;
     const handoff = { reason, priority, atMs: now, status: 'pending' };
-    const gateway = await put('gateway_conversations/' + gatewayId, { brandId: brand, channelNumberId: session,
+    const gateway = await put('gateway_conversations/' + gatewayId, { brandId: brand, channelNumberId: session, clientPhone: '201000000000',
       sanad: { owner: 'human', seq: 2, protected: true, convId: id, handoff, lastSendAtMs: now } });
     await put('sanad_conversations/' + id, { transport: 'gateway', gateway: { conversationId: gatewayId, session } });
     const event = await put('sanad_handoffs/' + handoffId, { ...handoff, inboundId, noteAr: 'سند — ملاحظة خاصة', convId: id, transport: 'gateway' });
@@ -66,7 +66,11 @@ async function main() {
   const run = (c: { gatewayId: string }, extra: Partial<SanadHandoffDeps> = {}) => routeSanadHandoffs({ gatewayConversationId: c.gatewayId }, { ...deps, ...extra });
   async function checkAlert(c: Awaited<ReturnType<typeof seed>>, expected: 0 | 1) {
     await run(c);
-    const matching = alerts.filter(a => a.handoffId === c.handoffId);
+    const all = alerts.filter(a => a.handoffId === c.handoffId), matching = all.filter(a => !a.ownerOnly);
+    // 2026-12-25: a CV or LinkedIn order always reaches the owner once, whoever answers it.
+    const done = (await c.event.get()).data()!;
+    if (Object.hasOwn(SANAD_HANDOFF_SYNTHETIC_INBOUND, done.reason) && done.status === 'routed') { assert.equal(all.length, 1); assert.equal(all[0].clientPhone, '201000000000'); }
+    else assert.equal(all.length, matching.length);
     assert.equal(matching.length, expected);
     if (expected) assert.equal(matching[0].gatewayId, c.gatewayId);
     assert.equal((await c.event.get()).data()!.humanAlertAtMs != null, !!expected);
@@ -92,6 +96,9 @@ async function main() {
     assert.equal(originalNote.text, 'سند — ملاحظة خاصة'); assert.equal(originalNote.isPinned, false);
     assert.equal((await human.event.get()).data()!.status, 'routed');
     await checkAlert(human, 0);
+    assert.equal(alerts.at(-1)?.ownerOnly, true, 'a moderator has the chat: only the owner hears of the order');
+    const linkedin = await seed('linkedin_request'); await run(linkedin); await checkAlert(linkedin, 0);
+    assert.deepEqual([alerts.at(-1)?.reason, alerts.at(-1)?.ownerOnly], ['linkedin_request', true]); assigned--;
     for (const assignedModerator of ['', 'AI', '   ']) {
       const unassigned = await seed();
       await run(unassigned, { assignGatewayConversation: async () => { await unassigned.gateway.update({ assignedModerator }); } });

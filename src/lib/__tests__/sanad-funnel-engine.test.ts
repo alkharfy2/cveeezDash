@@ -1337,7 +1337,7 @@ async function main(): Promise<void> {
   }
   console.log('✓ consent precedes all processing; refusals purge pending files and allow explicit re-consent');
 
-  for (const [entry, reason] of [['2', 'cv_request'], ['معنديش CV', 'no_cv'], ['الاتنين', 'both'], ['بكام', 'price_cv'], ['عايز اعمل cv وادور على شغل', 'mixed']] as const) {
+  for (const [entry, reason] of [['2', 'cv_request'], ['لينكدإن', 'linkedin_request'], ['معنديش CV', 'no_cv'], ['الاتنين', 'both'], ['بكام', 'price_cv'], ['عايز اعمل cv وادور على شغل', 'mixed']] as const) {
     const f = fake(); const s = state('routing'); s.cvParts = [{ kind: 'pdf', fileId: 'pending', mimeType: 'application/pdf', bytes: 10, pages: 1, text: null, inboundId: 'x', atMs: 0 }];
     const r = await run(s, inbound(entry), f);
     assert.equal(r.handoff?.reason, reason); assert.equal(r.state.owner, 'human'); assert.equal(text(r), copy.HANDOFF_CV_ON_SHIFT);
