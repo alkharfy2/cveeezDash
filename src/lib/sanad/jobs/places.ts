@@ -363,6 +363,20 @@ export function placeFromChannel(place: PlaceResult, home: Governorate | undefin
 }
 
 const governorateMetro = (id: Governorate): Metro | null => GOVERNORATES.find(([, gov]) => gov === id)?.[2] ?? null;
+/** The governorate's main town, to the tenth of a degree: enough to say which one is nearer. */
+const TOWN: Record<Governorate, readonly [lat: number, lon: number]> = {
+  cairo: [30.0, 31.2], giza: [30.0, 31.2], qalyubia: [30.5, 31.2], alexandria: [31.2, 29.9], sharqia: [30.6, 31.5], suez: [30.0, 32.5], ismailia: [30.6, 32.3], port_said: [31.3, 32.3],
+  dakahlia: [31.0, 31.4], gharbia: [30.8, 31.0], monufia: [30.6, 31.0], beheira: [31.0, 30.5], red_sea: [27.3, 33.8], south_sinai: [28.2, 33.6], damietta: [31.4, 31.8],
+  kafr_el_sheikh: [31.1, 30.9], fayoum: [29.3, 30.8], beni_suef: [29.1, 31.1], minya: [28.1, 30.8], assiut: [27.2, 31.2], sohag: [26.6, 31.7], qena: [26.2, 32.7], luxor: [25.7, 32.6], aswan: [24.1, 32.9],
+  matrouh: [31.4, 27.2], new_valley: [25.4, 30.5], north_sinai: [31.1, 33.8],
+};
+/** How far a job's governorate is from the customer's; null when either is unknown. Only for comparing. */
+export function placeDistance(customer: { metro: Metro | null; governorate: Governorate | null }, job: Pick<PlaceResult, 'governorate' | 'governorates' | 'nonEgypt' | 'conflict'>): number | null {
+  const from = customer.governorate ?? (customer.metro === 'greater_cairo' ? 'cairo' : customer.metro);
+  const to = job.governorates?.length ? job.governorates : job.governorate ? [job.governorate] : [];
+  if (!from || !to.length || job.nonEgypt || job.conflict) return null;
+  return Math.min(...to.map(id => Math.hypot(TOWN[id][0] - TOWN[from][0], TOWN[id][1] - TOWN[from][1])));
+}
 /** Does a job in `job` serve a customer who chose `customer`? Same metro area, unless restricted. */
 export function placeMatches(
   customer: { metro: Metro | null; governorate: Governorate | null; restrictToGovernorate?: boolean },
