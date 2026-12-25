@@ -218,6 +218,14 @@ async function theFirstEvening() {
   // The work they want instead, in words Sanad does not know: asked for in a word or two, then the ways out; never the same question again.
   const other = chat(); await other.say('امن، سنتين، الدقهلية'); await other.say('1'); await other.say('ولا وظيفة'); has(await other.say('3'), 'تحب أدوّرلك على شغل إيه؟');
   has(await other.say('عايز اركب مع حد بيوصل حاجات وانزلها معاه'), 'مفهمتش الشغلانة'); has(await other.say('اللي بيركب مع العربيه ده'), 'الاختيار الأول : 1️⃣');
+  // A job Sanad has no ads for is said to be so by its name, first time and every time; «مفهمتش الشغلانة» is for words that name no job.
+  const smith = chat(); await smith.say('السلام عليكم'); has(await smith.say('سمكري سيارات'), 'للأسف «سمكري سيارات» لسه مش عندي', 'الاختيار الأول : 1️⃣'); await smith.say('1'); has(await smith.say('سمكري'), 'للأسف «سمكري» لسه مش عندي');
+  for (const [said, roleId] of [['Data Analysis', 'tech_data'], ['هندسة برمجيات', 'tech_software'], ['شيال', 'scm_worker'], ['تحميل وتنزيل', 'scm_worker'], ['شبكات', 'eng_telecom']] as const) {
+    const c = chat(); await c.say('السلام عليكم'); lacks(await c.say(said), 'مفهمتش', 'لسه مش عندي'); assert.equal(c.state.jobSearch!.field?.roleId, roleId, said);
+  }
+  const lost = chat(); await lost.say('السلام عليكم'); has(await lost.say('كلام مش مفهوم'), 'مفهمتش الشغلانة');
+  // The same words are no job where the job was not asked for.
+  const bank = chat(); await bank.say('محاسب، سنتين، القاهرة'); await bank.say('1'); lacks(await bank.say('في جيم جنبي'), 'لسه مش عندي');
   // A craft with no ads of its own is not «عمال إنتاج».
   has(await chat().say('صنايعي الوميتال من اسكندرية'), 'لسه مش عندي');
   console.log('✓ the first evening: their own place, the years, the pay, weak English');

@@ -16,6 +16,14 @@ type Field = JobSearch['field'];
 const fields: [Field, (text: string) => boolean][] = [
   [{ track: 'customer_service', roleId: null }, phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'ارد على مكالمات', 'ارد على مكلمات', 'ارد على التليفونات', 'الرد على المكالمات', 'الرد على التليفونات', 'رد على رسايل', 'رد على الرسائل', 'رد على العملاء', 'رد علي العملاء', 'الرد على العملاء', 'ارد على العملاء', 'خدمة عملاء شات',
     'مدوريتور', 'موديريتور', 'مودريتور', 'مودريتر', 'موديراتور', 'موديرتور'])],
+  // Fields named the way a course names them: the classifier below knows their job titles only.
+  [{ track: 'tech', roleId: 'tech_data' }, phraseMatcher(['data analysis', 'داتا اناليسيس', 'داتا اناليست', 'تحليل داتا'])],
+  [{ track: 'tech', roleId: 'tech_software' }, phraseMatcher(['software engineering', 'software engineer', 'هندسة برمجيات', 'مهندس برمجيات', 'مهندسة برمجيات', 'web development', 'ويب ديفلوبمنت'])],
+  [{ track: 'tech', roleId: 'tech_qa' }, phraseMatcher(['software testing', 'testing', 'سوفتوير تيستنج'])],
+  [{ track: 'tech', roleId: 'tech_support' }, phraseMatcher(['help desk', 'هيلب ديسك'])],
+  [{ track: 'engineering', roleId: 'eng_telecom' }, phraseMatcher(['شبكات', 'مهندس شبكات', 'مهندسة شبكات', 'networking', 'network engineer'])],
+  [{ track: 'engineering', roleId: 'eng_interior' }, phraseMatcher(['ديكور', 'مهندس ديكور', 'مهندسة ديكور', 'interior design'])],
+  [{ track: 'supply_chain', roleId: 'scm_worker' }, phraseMatcher(['تحميل وتنزيل', 'تحميل بضاعة', 'تنزيل بضاعة', 'شيال', 'شيالين', 'عتال', 'عتالين', 'تباع', 'تباع عربية', 'تباع نقل'])],
   [{ track: 'hr_admin', roleId: 'adm_data_entry' }, phraseMatcher(['داتا انتري', 'داتا انتري اونلاين', 'داتا انترى', 'داتا', 'اكسيل', 'الاكسيل'])],
   [{ track: 'engineering', roleId: 'eng_hse' }, phraseMatcher(['الامن الصناعي', 'امن صناعي', 'سلامة وصحة مهنية', 'السلامة والصحة المهنية', 'سلامه مهنيه', 'اخصائي سلامة', 'hse'])],
   [{ track: 'engineering', roleId: null }, phraseMatcher(['هندسة', 'الهندسة', 'مهندس', 'مهندسة', 'engineering', 'engineer'])],
