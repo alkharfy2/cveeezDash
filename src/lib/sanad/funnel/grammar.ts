@@ -307,10 +307,14 @@ const complaints = list('انتو نصابين · الخدمه وحشه · ان�
 const trust = list('انت مين · انتي مين · حضرتك مين · مين حضرتك · مين معايا · مين بيكلمني · انتو مكتب · انتوا مكتب · انتم مكتب · ده مكتب · انتو مين · انتوا مين · انتم مين · مين انتو · مين انتوا · مين انتم · ده نصب · دا نصب · دي نصبه · نصب ولا · نصابين'
   + ' · حراميه · ده حقيقي · دا حقيقي · انتو حقيقيين · موثوق · موثوقين · مضمون · مضمونين · ازاي اثق · اثق فيكم · هتنصبوا · هتنصب · نصب عليا · شركه حقيقيه · شركه بجد · scam · fake');
 export const trustQuestion = (text: string): boolean => text.trim().length < 120 && !looksLikeJobPost(text) && phrase(text, trust);
+/** «ايه يضمنلي ان بعد ما ادفع هتكمل تدورلي علي شغل»: whether we do the paid work, which we do. A no to being hired reads there as a no to that (a customer who had
+ * just chosen the week went silent, 2026-12-25). A guarantee of their own result («ضمان اني هشتغل») is not this. */
+const ASKS_OUR_WORK = /(?:^| )\S{0,4}(?:ضمن|ضمان)\S* (?:(?!اني |[هح]?ا?(?:شتغل|تعين|تقبل|توظف|لاقي)(?: |$))\S+ ){0,7}?(?:\S{0,3}(?:كمل|تابع)|[هب]?ت(?:دور|بعت|بحث))\S*(?= |$)/u;
 /** «بتضمنولي شغل؟», «في ضمان للتعيين؟». «اضمن حقي ازاي» fears a fraud and «شغل ضمان جودة» is a job. */
 export function asksHiringGuarantee(text: string): boolean {
   const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?: |$)`, 'u').test(value);
   if (text.trim().length >= 120 || looksLikeJobPost(text) || says('\\S{0,3}(?:جوده|اجتماعي|تامين\\S*|حقي|فلوس\\S*|استرداد|استرجاع)|عارف\\S*|فاهم\\S*')) return false;
+  if (ASKS_OUR_WORK.test(value)) return false;
   if (!says('(?:ال|ب|ل|لل|بال)?(?:شغل|شغلانه|وظيفه|تعيين|توظيف)|[اهي]شتغل|(?:ا|ه|هات)?ت(?:عين|قبل|وظف)|اني (?:ات|هت)\\S+')) return false;
   if (says('(?:و|ف)?[به]?[اتني]ضمن\\S*')) return true;
   if (!says('(?:و|ب)?(?:ضمان|ضمانات|مضمون|مضمونه)')) return false;
