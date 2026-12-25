@@ -293,7 +293,9 @@ async function main() {
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo })).length, 3);
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'engineering', roleId: 'eng_civil' }, place: greaterCairo })).length, 0);
     // #165: a field with nothing in Cairo is offered from the nearest governorate, and said so.
-    await set('mill_far', { title: 'عامل نسيج', roleId: 'trd_weaving', track: 'trades', governorate: 'aswan', metro: null }); await set('mill_near', { title: 'مساعد نساج', roleId: 'trd_weaving', track: 'trades', governorate: 'sharqia', metro: null });
+    for (const [id, title, governorate] of [['mill_far', 'عامل نسيج', 'aswan'], ['mill_near', 'مساعد نساج', 'sharqia']] as const) {
+      await db.doc(`${COL.vacancies}/${id}`).set(vacancy({ title, roleId: 'trd_weaving', track: 'trades', skills: [], members: {}, governorate, metro: null }));
+    }
     const mills = await suggestJobs(db, 'nobody', NOW, { field: { track: 'trades', roleId: 'trd_weaving' }, place: greaterCairo });
     assert.deepEqual(mills.map(i => [i.titleAr, i.elsewhere, i.farther]), [['مساعد نساج', true, true], ['عامل نسيج', true, true]]);
     assert.deepEqual(await suggestJobs(db, 'nobody', NOW, { field: { track: 'trades', roleId: 'trd_weaving' }, place: greaterCairo, remoteOnly: true }), []);
