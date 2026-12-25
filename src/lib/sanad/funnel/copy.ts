@@ -405,6 +405,8 @@ export const offerFactsAr = (offer: OfferTerms): string[] => [
 /** They thanked us or said no at the offer: one question about why, then a goodbye (campaign 2026-12-22: every «شكرا» ended the chat with no word on the reason). */
 export const ASK_REASON = 'براحتك 🙏 بس يهمّني أعرف إيه اللي موقّفك: السعر، ولا مش مطمّن لسه، ولا الوظايف مش مناسبة ليك؟ اكتبلي وهجاوبك بصراحة.';
 export const OFFER_GOODBYE = 'تمام، بالتوفيق لحضرتك 🙏 الترشيحات معاك، ولو احتجتني في أي وقت اكتبلي هنا.';
+/** For the model, never for the customer (#172). */
+export const SAID_NO_FACT = 'قال لأ على الاشتراك';
 /** After the payment details. */
 export const RECEIPT_PROMPT = 'لما تحوّل، ابعت صورة الإيصال هنا ونبدأ على طول 🙏 ولو واقف معاك أي حاجة في الدفع، اكتبلي.';
 /** «2» or «فودافون كاش» under the payment methods: they picked how to pay (Dec 23: «2» was read as «لا»). */
