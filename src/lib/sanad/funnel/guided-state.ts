@@ -74,6 +74,9 @@ export interface GuidedState {
   cv?: GuidedCv;
   /** Everything the CV needs is here. */
   ready?: true;
+  /** The last file before the questions, and the step it came at: the next pages of it get no answer of their own. */
+  fileSaid?: GuidedStep;
+  fileAtMs?: number;
   /** The way to apply for the chosen job went out after they approved the CV. */
   routeSent?: true;
   /** One reminder after the greeting, or the daily look for a job that fits (`untilMs`). */

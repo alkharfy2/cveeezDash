@@ -21,12 +21,16 @@ export function saidYears(text: string, asked = false): number | null {
   const whole = loose(text), rest = whole.replace(/(^| )(?:1[89]|[2-6]\d) ?سنه(?= \S)/u, '$1');
   return (rest === whole ? null : yearsIn(rest, false)) ?? yearsIn(text, asked);
 }
+const MORE_THAN = /(?:^| )(?:اكتر|اكثر|ازيد) من ?(\d{1,2}) ?(?:سنه|سنين|سنوات|عام)(?= |$)/u;
 function yearsIn(text: string, asked: boolean): number | null {
   const value = loose(text);
   if (has(value, '(?:من غير|بدون|بلا|مفيش|معنديش|ماعنديش|مليش|ماليش|لا يوجد|عديم) (?:اي )?(?:خبره|خبرات)|(?:اول|لاول) مره|اول شغل|مشتغلتش|ماشتغلتش|(?:لسه )?(?:متخرج|خريج|خريجه) (?:جديد|جديده|حديث|حديثه)|حديث(?:ه)? (?:ال)?تخرج')) return 0;
   if (asked && /^(?:لا|لسه|لا لسه|صفر|0|مفيش|مفيش لسه|معنديش|ماعنديش|مبتدي|مبتديه|ولا سنه|لا يوجد|مليش|ماليش)$/u.test(value)) return 0;
   const known = yearsOfWork(text);
   if (known !== null) return known;
+  // «اكتر من 20 سنة» is how long they worked; an age is one number.
+  const over = MORE_THAN.exec(value);
+  if (over && +over[1] <= 45) return +over[1];
   const n = /(?:^| )(\d{1,2}) ?(?:سنه|سنين|سنوات|عام|اعوام)(?= |$)/u.exec(value);
   if (n) return +n[1] < 18 || asked && +n[1] <= 45 ? +n[1] : null;
   const word = new RegExp(`(?:^| )(${Object.keys(COUNT).filter(key => key !== 'سنتين').join('|')}) (?:سنين|سنوات|سنه)(?= |$)`, 'u').exec(value);
@@ -56,7 +60,7 @@ export function listedYears(text: string): number | null {
 export function saidAge(text: string, asked = false, nowMs = 0): number | null {
   const value = loose(text), fits = (n: number): number | null => n >= 14 && n <= 75 ? n : null;
   const said = /(?:^| )(?:سني|عمري|السن|سن|العمر|عمر) (?:هو )?(\d{2})(?= |$)/u.exec(value)
-    ?? (has(value, 'خبره|خبرتي|بشتغل|شغال|شغاله') ? null : /(?:^| )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value));
+    ?? (has(value, 'خبره|خبرتي|بشتغل|شغال|شغاله') || MORE_THAN.test(value) ? null : /(?:^| )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value));
   if (said) return fits(+said[1]);
   if (!asked) return null;
   const born = /(?<!\d)(19[4-9]\d|20[01]\d)(?!\d)/u.exec(value);
@@ -134,6 +138,17 @@ export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: numbe
   const hits = names.flatMap((words, i) => value.split(' ').some(word => words.has(word) && names.every((other, j) => j === i || !other.has(word))) ? [i] : []);
   return hits.length === 1 && value.split(' ').length <= 6 ? { at: hits[0], digit: false } : null;
 }
+
+const NOUN = '(?:ال)?(?:اختيار|خيار|طريقه|وظيفه|رقم|نمره)', NUMBER = ['1|(?:ال)?(?:اولي|اول|واحد)', '2|(?:ال)?(?:تانيه|تاني|ثانيه|اتنين)', '3|(?:ال)?(?:تالته|تالت|ثالثه|تلاته)', '4|(?:ال)?(?:رابعه|رابع|اربعه)'];
+/** The number in the words of our own lists: «الاختيار الاول», «رقم الاختيار 1», «الطريقة التانية» (the first real customer, 2026-12-25). */
+export function saidNumber(text: string): 1 | 2 | 3 | 4 | null {
+  const value = loose(text.replace(/[\uFE0F\u20E3*:.]/gu, ' ')).replace(/\s+/gu, ' '), at = NUMBER.findIndex(words => new RegExp(`^(?:(?:عايز|عاوز|اختار|اخترت|هختار)\\S{0,2} )?(?:${NOUN} ){0,2}(?:${words})(?: (?:${words}))?$`, 'u').test(value));
+  return at < 0 ? null : at + 1 as 1 | 2 | 3 | 4;
+}
+/** «مع دكتور في عيادة», «شغل في عيادة»: the desk of a clinic, which is a job Sanad searches; a nurse, a lab or a doctor is not. */
+export const clinicDesk = (text: string): boolean => { const value = loose(text);
+  return !/تمريض|ممرض|اسنان|اشعه|معمل|تحاليل|صيدل|علاج|حكيم|(?:^| )(?:انا|شغال|بشتغل) (?:دكتور|طبيب)|(?:^| )فني/u.test(value)
+    && has(value, '(?:مع|عند|مساعد\\S{0,3}|سكرتير\\S{0,3}) (?:ال)?(?:دكتور|دكتوره|طبيب|طبيبه|دكاتره)|في (?:ال)?(?:عياده|عيادات)'); };
 
 /** What people ask before they agree to anything. No model may read them yet, so each of these has its own fixed answer (`say.askedAr`);
  * they used to get the last prompt again and nothing else (tried on the simulator, 2026-12-25). The first that fits wins. */

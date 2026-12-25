@@ -33,6 +33,8 @@ export function askAr(missing: readonly SearchAsk[], f: F): string {
   return one === 'years' ? `${ASKS.years(f)} لو من غير خبرة، ${write(f)} «من غير خبرة».`
     : one === 'work' ? `${ASKS.work(f)}\nمثال: خدمة عملاء، كاشير، سواق.` : ASKS.place(f);
 }
+/** Everything known so far, or the list it gave: while one of these still waits to be sent, the one made from the customer's next message replaces it. */
+export const searchStep = (text: string): boolean => /^(?:فهمت: |تمام\. هدوّرلك بالبيانات دي:|دي أقرب |مفيش دلوقتي إعلان)/u.test(text);
 export const understoodAr = (parts: readonly string[]): string => parts.length ? `فهمت: ${parts.join('، ')}.` : '';
 export const askWorkAgainAr = (f: F): string => `معلش، مفهمتش الشغلانة. ${write(f)}ها بكلمة أو اتنين.\nمثال: خدمة عملاء، كاشير، سواق، محاسب.`;
 export const askPlaceAgainAr = (f: F): string => `معلش، مفهمتش المكان. ${write(f)} اسم المحافظة بس.\nمثال: القاهرة، الجيزة، الشرقية.`;
