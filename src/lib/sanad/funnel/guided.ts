@@ -24,7 +24,8 @@ import * as hear from './guided-hear';
 import type { GuidedAsk, GuidedCv, GuidedJob, GuidedState } from './guided-state';
 import { ANY_FIELD, anyWork, avoidsRole, chosenRoles, namedRoles, outsideCurrentFields, saysSearch, searchChoices, starter } from './job-search';
 import * as grammar from './grammar';
-import { lastSeenAt, resentQuestion } from './question-dispatch';
+import { askHash, type OpenAsk } from './open-ask';
+import { consentNoticeVersion, lastSeenAt, resentQuestion } from './question-dispatch';
 import { FUNNEL_LIMITS, type Avoid, type CvPart, type FunnelEventName, type FunnelServices, type FunnelStage, type FunnelState, type HandoffReason,
   type InboundMessage, type JobSearch, type OutboundReply, type QuestionDispatch } from './types';
 
@@ -172,6 +173,21 @@ export function createGuided(c: GuidedContext) {
     const { step, ask: one, jobs, chosen, cv, question: before } = g(), js = search();
     const version = [step, one, jobs?.[0]?.vacancyId, step === 'jobs' ? null : chosen?.vacancyId, cv?.jobs.length, step === 'confirm' && [js.field?.roleId ?? js.field?.track, js.place?.governorate, g().years].join('/')].map(part => part ?? '').join(':');
     g().question = { ...resentQuestion({ ...at, index }, before?.version === version ? before : null), version };
+  }
+  /** The same question for the send queue (open-ask.ts), after `stamp`. A summary, a list of questions and the ways to go on are asked as a whole:
+   * none of their lines is an answer that would be missed. */
+  function openAsk(text: string): OpenAsk | null {
+    if (!owns() || !g().question) return null;
+    const { step, cv } = g(), put = (one: string): string => f() ? say.forWomanAr(one) : one;
+    const whole = step === 'confirm' ? confirmText() : step === 'together' ? say.togetherAr(!f(), f()) : step === 'method' && s().stage !== 'refused' ? say.methodAr(!!s().cvParts.length, f()) : null;
+    const short = prompt(), two = step === 'ask' && text.includes(say.TWO_LEFT) ? text.slice(text.lastIndexOf(say.TWO_LEFT)) : null;
+    const found = [whole, two, short].find(one => one && text.endsWith(put(one)));
+    // It asks, in words that belong to the answer above: it stands for a newer question and nothing of it is cut.
+    if (!found) return [...asked].some(one => text.endsWith(one) || text.endsWith(put(one))) ? { topic: 'inside', at: text.length, weight: 1 } : null;
+    const version = consentNoticeVersion(text);
+    const topic = version !== null || step === 'method' && s().stage !== 'refused' ? 'consent' : ['guided', step, g().ask ?? '', cv?.jobs.length ?? ''].join(':');
+    // «شغلك ومحافظتك إيه؟» and «في أنهي محافظة؟» are one step and two questions: the words decide.
+    return { topic, at: text.length - put(found).length, weight: !whole || found === whole ? 2 : 1, version: version ?? askHash(put(found)) };
   }
   /** They wrote this before our last question reached them: a reply waits 15 to 80 seconds for its turn on the number. */
   function unseen(): boolean {
@@ -918,7 +934,7 @@ export function createGuided(c: GuidedContext) {
   const reopen = (): void => { if (owns()) next('ask'); };
   const priceAr = (terms: OfferTerms): string => say.priceAr(terms, f());
 
-  return { begin, active, owns, prompt, again, stamp, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
+  return { begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
 }
 export type Guided = ReturnType<typeof createGuided>;
 

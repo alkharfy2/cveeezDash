@@ -330,6 +330,14 @@ async function main(): Promise<void> {
     // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
     let r = await run(at(), inbound('المكان فين'), ai(null)); assert.equal(text(r), copy.PAYWALL_MENU);
     r = await run(r.state, inbound('المكان فين'), ai(null)); assert.equal(r.handoff?.reason, 'unclassified');
+    // Lines typed before our reply reached them are one misunderstanding (#175): a burst calls nobody, the next unclear message after they read us does.
+    { const typed = (words: string, lastShownAtMs?: number): FunnelInput => { const input = inbound(words) as Extract<FunnelInput, { kind: 'inbound' }>; return { ...input, message: { ...input.message, ...(lastShownAtMs !== undefined ? { lastShownAtMs } : {}) } }; };
+      const shownAt = ++clock; let burst = await run(at(), typed('المكان فين', shownAt), ai(null)); assert.equal(burst.state.unknownCount, 1);
+      for (const line of ['يعني فين', 'اقصد العنوان']) { burst = await run(burst.state, typed(line, shownAt), ai(null)); assert.equal(burst.handoff, null, line); assert.equal(burst.state.unknownCount, 1); assert.equal(burst.replies.length, 1); }
+      // The last of them, read when our reply was on its way to them.
+      const late = typed('المكان فين') as Extract<FunnelInput, { kind: 'inbound' }>; late.message.lastShownAtMs = late.message.atMs + 5;
+      burst = await run(burst.state, late, ai(null)); assert.equal(burst.handoff, null); const read = clock += 10;
+      burst = await run(burst.state, typed('المكان فين', read), ai(null)); assert.equal(burst.handoff?.reason, 'unclassified'); }
     { const s = at(); s.consent = null; const f = ai('answer'); await run(s, inbound('المكان فين'), f); assert.equal(count(f, 'answerQuestion'), 0, 'never before the consent'); }
     { let s = at(); const f = ai('answer'); for (let i = 0; i < FUNNEL_LIMITS.maxAiAnswersPerDay + 1; i++) s = (await run(s, inbound('المكان فين'), f)).state;
       assert.equal(count(f, 'answerQuestion'), FUNNEL_LIMITS.maxAiAnswersPerDay); s.aiAnswers!.sinceMs = clock - 25 * 3_600_000;

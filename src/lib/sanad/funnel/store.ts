@@ -4,6 +4,7 @@ import { gatewayErasureActive } from '../gateway/ownership';
 import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query, type Transaction } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
+import type { OpenAsk } from './open-ask';
 import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
@@ -140,7 +141,7 @@ export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   leaseNowMs?: number;
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
-  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number; /** Never delivered between midnight and eight. */ dayOnly?: boolean;
+  gateway?: GatewayTurnContext; replies?: OutboundReply[]; /** By reply index. */ asks?: (OpenAsk | null)[]; triggerAtMs?: number; /** Never delivered between midnight and eight. */ dayOnly?: boolean;
   automaticReturnSeq?: number;
   /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
   expiryAtMs?: number;
@@ -220,10 +221,11 @@ export async function commitTurn(db: Firestore, input: {
     }
     const handoffRef = input.handoff ? db.collection(SANAD_HANDOFFS_COLLECTION)
       .doc(`${input.convId}_${input.handoff.inboundId ?? 'evt' + input.handoff.atMs}`) : null;
-    const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
-    const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
-    const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
+    // Together: each round trip is a third of a second that the customer waits.
+    const [handoffExists, kill, gatewayDoc, workDoc] = await Promise.all([handoffRef ? tx.get(handoffRef).then(snap => snap.exists) : false,
+      gatewayRef && input.replies?.length ? customerKillState(db, input.convId, tx) : null, gatewayRef ? tx.get(gatewayRef) : null, workRef ? tx.get(workRef) : null]);
     // A retried card held for the morning, and they write at night: they are awake, so it no longer waits. The half hour after eight catches one let go and not sent yet.
     const heldForMorning = gatewayRef && input.gateway?.workId && input.inboundId && input.nowMs < cairoAt(businessYmd(input.nowMs), '08:30')
       ? (await tx.get(db.collection('sanad_outbox').where('gatewayConversationId', '==', gatewayRef.id).where('status', '==', 'queued'))).docs.filter(d => d.data().dayOnly !== undefined) : [];
@@ -235,8 +237,6 @@ export async function commitTurn(db: Firestore, input: {
     }
     if (input.automaticReturnSeq !== undefined && (gatewayDoc?.data()?.sanad?.seq !== input.automaticReturnSeq
       || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
-    const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
-    const workDoc = workRef ? await tx.get(workRef) : null;
     const mergedWork = input.gateway?.merged?.length
       ? await tx.getAll(...input.gateway.merged.map(m => db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(m.workId))) : [];
     const digestRef = input.digestId ? db.collection('sanad_digests').doc(input.digestId) : null;
@@ -432,6 +432,7 @@ export async function commitTurn(db: Firestore, input: {
           text: reply.kind === 'text' ? reply.text : reply.caption,
           ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
             mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
+          stage: input.state.stage, ...(input.asks?.[index] ? { ask: input.asks[index] } : {}),
           killGeneration: kill!.generation, ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
           triggerAtMs: input.triggerAtMs ?? input.nowMs, control, ...(input.dayOnly ? { dayOnly: true } : {}),
           notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: kill?.killed ? 'customer_killed' : 'not_owner' } : {}),

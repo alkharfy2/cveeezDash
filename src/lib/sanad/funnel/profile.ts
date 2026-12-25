@@ -87,8 +87,10 @@ function displaySummaryAr(profile: ExtractedProfile): string {
 }
 
 /** `edited`: they corrected the card, usually because the search categories are not their own job title. */
+export const CARD_HEAD = 'راجع بياناتك قبل ما أدوّرلك 👇';
+export const CARD_CHOICES = '1️⃣ صح   2️⃣ عدّل';
 export function cardTextAr(profile: ExtractedProfile, edited = false): string {
-  const lines = ['راجع بياناتك قبل ما أدوّرلك 👇', displaySummaryAr(profile)];
+  const lines = [CARD_HEAD, displaySummaryAr(profile)];
   const details: string[] = [];
   if (profile.gender) details.push(`النوع: ${profile.gender === 'female' ? 'أنثى' : 'ذكر'}`);
   if (profile.nationality) details.push(`الجنسية: ${profile.nationality === 'EG' ? 'مصري' : profile.nationality}`);
@@ -115,7 +117,7 @@ export function cardTextAr(profile: ExtractedProfile, edited = false): string {
   if (details.length) lines.push('• ' + details.join(' · '));
   lines.push(`• هدوّرلك في إعلانات: ${profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   if (edited) lines.push('دي فئات الإعلانات اللي ببحث فيها، ومسماك زي ما هو مكتوب فوق.');
-  return lines.join('\n') + '\n\n1️⃣ صح   2️⃣ عدّل';
+  return lines.join('\n') + '\n\n' + CARD_CHOICES;
 }
 
 const REASON_LABELS: Record<HandoffReason, string> = {
