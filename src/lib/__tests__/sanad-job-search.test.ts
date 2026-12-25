@@ -115,7 +115,7 @@ assert.equal(searchChoices('انا عايزه ارد مثلا علي رسايل 
 assert.ok(!outsideCurrentFields('عامل ايه'));
 assert.equal(searchChoices('ميكانيكا سيارات في الجيزة').field?.roleId, 'trd_mechanic'); assert.equal(searchChoices('مهندس ميكانيكا سيارات').field?.track, 'engineering');
 assert.equal(searchChoices('اشتغل غفره').field?.roleId, 'sec_guard'); assert.equal(searchChoices('الميكانيك السيارات').field?.roleId, 'trd_mechanic');
-for (const text of ['منا بقول في مجال النسيج', 'وظيفه عامل بنزينه في الجيزه', 'بيبي سيتر', 'رعايه مسنين']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['وظيفه عامل بنزينه في الجيزه', 'بيبي سيتر', 'رعايه مسنين']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['هندسة ميكانيكا', 'مهندس صيانة']) assert.ok(!outsideCurrentFields(text), text);
 for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.equal(searchChoices(text).field?.roleId, 'trd_production', text);
 for (const title of ['خدمة عملاء - الشغل مش من البيت', 'مبيعات مش عن بعد']) assert.ok(!isRemoteTitle(title), title);
@@ -152,7 +152,7 @@ assert.deepEqual(menuLines.slice(0, 9).map((_, i) => menuPick(String(i + 1))?.fi
 // #146: the last line has no numbers; each name on it, alone or with a city, opens its field.
 assert.equal(menuLines.length, 10); assert.ok(menuLines[9].startsWith('أو اكتب: '));
 const named = menuLines[9].replace('أو اكتب: ', '').split('، ');
-assert.deepEqual(named.map(name => searchChoices(name).field?.track), ['security', 'driving', 'hospitality', 'services', 'trades', 'trades']);
+assert.deepEqual(named.map(name => searchChoices(name).field?.track), ['security', 'driving', 'hospitality', 'services', 'trades', 'trades', 'trades']);
 for (const name of named) for (const said of [`${name} الجيزة`, `عايز ${name} في القاهرة`]) { const got = searchChoices(said); assert.equal(got.field?.track, searchChoices(name).field?.track, said); assert.ok(got.place, said); }
 for (const [text, n, alone] of [['3', 3, true], ['٣', 3, true], ['3️⃣', 3, true], ['رقم 3', 3, true], ['3 الجيزة', 3, false], ['3-الجيزه', 3, false], ['2 و 3', 2, true], ['4 من البيت', 4, false]] as const) {
   const pick = menuPick(text); assert.equal(pick?.n, n, text); assert.equal(pick?.alone, alone, text);

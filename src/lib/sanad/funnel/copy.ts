@@ -22,7 +22,7 @@ const NUMBERED_FIELDS = [
   '6️⃣ تسويق وتصميم', '7️⃣ برمجة وIT', '8️⃣ هندسة', '9️⃣ مشتريات ومخازن',
 ];
 /** #146: written by name, because ten digits and more no longer read as one key. «إنتاج» is there for the packing and factory work they ask about. */
-const NAMED_FIELDS = [['security', 'أمن'], ['driving', 'سواقة وتوصيل'], ['hospitality', 'مطاعم وكاشير'], ['services', 'نظافة وبوفيه'], ['trades', 'فنيين وعمال إنتاج'], ['trades', 'خياطة']] as const;
+const NAMED_FIELDS = [['security', 'أمن'], ['driving', 'سواقة وتوصيل'], ['hospitality', 'مطاعم وكاشير'], ['services', 'نظافة وبوفيه'], ['trades', 'فنيين وعمال إنتاج'], ['trades', 'خياطة'], ['trades', 'نسيج']] as const;
 const orWrite = (avoid?: Avoid | null): string => {
   const names = NAMED_FIELDS.filter(([track]) => !avoid?.tracks?.includes(track)).map(([, name]) => name);
   return names.length ? `أو اكتب: ${names.join('، ')}` : '';
@@ -144,6 +144,7 @@ export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = f
   const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${onlyForAr(item)}`);
   const body = !lines.length ? remoteOnly ? REMOTE_NONE : any ? 'ملقيتش وظايف مناسبة قريبة منك دلوقتي 🙏' : 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
     : [remoteOnly ? 'الفرص دي مكتوب في عنوانها إنها عن بُعد 👇'
+      : items[0].farther ? 'مفيش فرص قريبة منك في المجال ده دلوقتي 🙏 دي أقرب فرص في محافظات تانية لو يناسبك الانتقال 👇'
       : items[0].elsewhere ? 'مفيش فرص قريبة منك في المجال ده دلوقتي 🙏 دي فرص في القاهرة والجيزة لو يناسبك الانتقال 👇'
       : any ? 'دي فرص قريبة منك ومتاحة من غير تخصص محدد 👇' : 'دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
   return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body;
@@ -426,7 +427,7 @@ export const SALES_FACTS: readonly string[] = [
   'العميل يقدر يدوّر لوحده مجانًا. الفرق إن سند بيعمل ده بداله كل يوم عمل، وبيظبط الـCV على كل وظيفة.',
   'الـCV بيتكتب من خبرة العميل الحقيقية بس، والعميل بيراجعه ويعدّله قبل ما يتبعت لأي شركة.',
   'العميل يقدر يكتب هنا مجال ومدينة تانيين، زي «شغل مبيعات في طنطا»، وسند يدوّرله فيهم مجانًا قبل ما يشترك.',
-  `سند بيدوّر في المجالات دي بس: ${FIELD_NAMES}. أي مجال تاني، زي الطب والتمريض والتدريس والمحاماة والنسيج، مش متاح عنده دلوقتي.`,
+  `سند بيدوّر في المجالات دي بس: ${FIELD_NAMES}. أي مجال تاني، زي الطب والتمريض والتدريس والمحاماة، مش متاح عنده دلوقتي.`,
   'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
   'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',
   'مفيش سحب تلقائي من العميل: بيدفع مرة لكل مدة، وبعدها هو اللي يقرر يجدّد أو لأ.',

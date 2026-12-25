@@ -292,6 +292,13 @@ async function main() {
     const greaterCairo = { governorate: 'cairo', metro: 'greater_cairo' } as const;
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo })).length, 3);
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'engineering', roleId: 'eng_civil' }, place: greaterCairo })).length, 0);
+    // #165: a field with nothing in Cairo is offered from the nearest governorate, and said so.
+    for (const [id, title, governorate] of [['mill_far', 'عامل نسيج', 'aswan'], ['mill_near', 'مساعد نساج', 'sharqia']] as const) {
+      await db.doc(`${COL.vacancies}/${id}`).set(vacancy({ title, roleId: 'trd_weaving', track: 'trades', skills: [], members: {}, governorate, metro: null }));
+    }
+    const mills = await suggestJobs(db, 'nobody', NOW, { field: { track: 'trades', roleId: 'trd_weaving' }, place: greaterCairo });
+    assert.deepEqual(mills.map(i => [i.titleAr, i.elsewhere, i.farther]), [['مساعد نساج', true, true], ['عامل نسيج', true, true]]);
+    assert.deepEqual(await suggestJobs(db, 'nobody', NOW, { field: { track: 'trades', roleId: 'trd_weaving' }, place: greaterCairo, remoteOnly: true }), []);
     // Campaign 2026-12-22: «Junior» led the list for people with decades of work. Last from five years, gone from eight, also when they search again after the card.
     await db.doc(`${COL.vacancies}/vacancy_1`).update({ title: 'Junior Cost Accountant', earliestMs: NOW - 30_000 });
     const search5 = async (years: number | null) => (await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo }, years === null ? null : { ...profile, years })).map(i => i.titleAr.includes('Junior'));
