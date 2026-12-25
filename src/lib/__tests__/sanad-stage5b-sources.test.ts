@@ -7,7 +7,8 @@ import { NextRequest } from 'next/server';
 import { SupplyMemory } from './sanad-supply-memory';
 
 async function main() {
-  for (const path of ['src/lib/sanad/sources/linkedin.ts', 'src/lib/sanad/sources/indeed.ts',
+  // Indeed came back in another form by the owner's decision (#162): no flag turns it on, only its key in the server's environment.
+  for (const path of ['src/lib/sanad/sources/linkedin.ts',
     'src/lib/sanad/jobs/collect-boards.ts', 'src/lib/sanad/jobs/run-boards.ts', 'src/app/api/cron/sanad-boards-refresh/route.ts'])
     assert(!existsSync(path), `removed integration must be absent: ${path}`);
   const require = createRequire(resolve('package.json')), saved = new Map<string, NodeModule | undefined>();

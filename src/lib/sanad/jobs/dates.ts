@@ -143,13 +143,15 @@ export function workingHoursBetween(fromMs: number, toMs: number, holidays: Read
 
 export const FRESH_WORKING_HOURS = 72;
 export const MAX_AGE_DAYS = 10;
+/** An ad that names its last day to apply is open until that day (#161), however long ago it was printed; past this age nobody is trusted to have kept it. */
+export const MAX_OPEN_DAYS = 45;
 
 export interface Freshness {
   /** Posted < 72 working hours ago and ≤ 10 calendar days ago, judged on the oldest bound. */
   fresh: boolean;
   workingHours: number | null;
   calendarDays: number | null;
-  /** Older than the 10-day maximum, or no defensible date — never offered as fresh. */
+  /** Past its stated last day; without one, older than the 10-day maximum; or no defensible date. Never offered. */
   expired: boolean;
 }
 
@@ -157,7 +159,7 @@ export function judgeFreshness(
   earliestMs: number | null,
   nowMs: number,
   holidays: ReadonlySet<string> = new Set(DEFAULT_EG_HOLIDAYS),
-  /** The source's application deadline (review round 2, S2#11): once passed the job is expired at any age. */
+  /** The source's application deadline (review round 2, S2#11): once passed the job is expired at any age, and until then it is open (#161). */
   validThroughMs?: number | null,
 ): Freshness {
   if (earliestMs === null || !Number.isFinite(earliestMs)) {
@@ -165,7 +167,7 @@ export function judgeFreshness(
   }
   const calendarDays = Math.max(0, (nowMs - earliestMs) / DAY_MS);
   const workingHours = workingHoursBetween(earliestMs, nowMs, holidays);
-  const expired = calendarDays > MAX_AGE_DAYS || (typeof validThroughMs === 'number' && validThroughMs <= nowMs);
+  const expired = typeof validThroughMs === 'number' ? validThroughMs <= nowMs || calendarDays > MAX_OPEN_DAYS : calendarDays > MAX_AGE_DAYS;
   return { fresh: !expired && workingHours < FRESH_WORKING_HOURS, workingHours, calendarDays, expired };
 }
 

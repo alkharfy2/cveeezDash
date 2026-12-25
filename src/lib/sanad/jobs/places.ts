@@ -62,7 +62,8 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   ...GOVERNORATES,
   // Cairo districts
   [['القاهره الجديده', 'new cairo', 'التجمع', 'التجمع الخامس', 'التجمع الاول', 'التجمع الثالث', 'fifth settlement', 'tagamoa', 'القطاميه', 'katameya'], 'cairo', GC],
-  [['15 مايو', 'المنيل', 'المطريه'], 'cairo', GC],
+  // «عمارات العبور – صلاح سالم» stand in Nasr City; the town of that name is in Qalyubia.
+  [['15 مايو', 'المنيل', 'المطريه', 'عمارات العبور'], 'cairo', GC],
   [['مدينه نصر', 'nasr city'], 'cairo', GC],
   [['مصر الجديده', 'heliopolis', 'النزهه', 'شيراتون'], 'cairo', GC],
   [['المعادي', 'maadi', 'طره', 'حلوان', 'helwan', 'المقطم', 'mokattam'], 'cairo', GC],

@@ -123,7 +123,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   eng_automation: { id: 'eng_automation', track: 'engineering', queryEn: 'automation engineer',
     aliases: ['automation engineer', 'mechatronics engineer', 'instrumentation engineer', 'control systems engineer', 'control engineer',
       'plc engineer', 'scada engineer', 'i&c engineer', 'automation', 'mechatronics', 'instrumentation',
-      'plc', 'scada', 'i&c', 'مهندس ميكاترونكس', 'مهندس تحكم', 'مهندس اجهزه دقيقه', 'ميكاترونكس', 'تحكم', 'اجهزه دقيقه'] },
+      'plc', 'scada', 'i&c', 'مهندس ميكاترونكس', 'مهندس ميكاترونيكس', 'مهندس تحكم', 'مهندس اجهزه دقيقه', 'ميكاترونكس', 'ميكاترونيكس', 'تحكم', 'اجهزه دقيقه'] },
   eng_industrial: { id: 'eng_industrial', track: 'engineering', queryEn: 'industrial engineer',
     aliases: ['industrial engineer', 'lean engineer', 'lean manufacturing engineer', 'continuous improvement engineer',
       'process improvement engineer', 'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement',
@@ -323,13 +323,13 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['warehouse', 'warehouse keeper', 'warehouse supervisor', 'warehouse manager', 'warehouse specialist',
       'warehouse coordinator', 'storekeeper', 'store keeper', 'stores keeper', 'stock controller', 'inventory controller',
       'inventory specialist', 'inventory control', 'امين مخزن', 'امين مخازن', 'مسوول مخازن', 'مشرف مخازن', 'مدير مخازن',
-      'مخازن', 'مخزن'] },
+      'مخازن', 'مخزن', 'امين مستودع', 'مدير مستودع', 'مراقب مخزون'] },
 
   // ── Dec 24, 2026: fields the campaign asked for by name (DECISIONS #146) ────
   scm_worker: { id: 'scm_worker', track: 'supply_chain', queryEn: 'warehouse worker', queryAr: 'عامل مخزن',
     aliases: ['warehouse worker', 'warehouse workers', 'warehouse helper', 'warehouse loader', 'order picker', 'picker packer', 'عامل مخزن', 'عامل مخازن',
       'عمال مخزن', 'عمال مخازن', 'عمال المخازن', 'عامل بالمخازن', 'عامل بالمخزن', 'محضر طلبات', 'محضر اوردرات', 'تحضير طلبات', 'تحضير اوردرات', 'تحميل وتفريغ',
-      'تحميل و تفريغ', 'عامل تحميل', 'عمال تحميل'] },
+      'تحميل و تفريغ', 'عامل تحميل', 'عمال تحميل', 'عامل استلام', 'عمال استلام', 'موظف استلام'] },
   sec_supervisor: { id: 'sec_supervisor', track: 'security', queryEn: 'security supervisor', queryAr: 'مشرف امن',
     aliases: ['security supervisor', 'security manager', 'security team leader', 'مشرف امن', 'مشرفين امن', 'مدير امن', 'مدير الامن', 'مدير اداره الامن', 'رييس امن', 'مشرف امن وحراسه'] },
   sec_cctv: { id: 'sec_cctv', track: 'security', queryEn: 'cctv operator', queryAr: 'مراقب كاميرات',
@@ -362,29 +362,29 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
       'عامل خدمات', 'عمال خدمات', 'عامله خدمات', 'خدمات معاونه'] },
   trd_quality: { id: 'trd_quality', track: 'trades', queryEn: 'quality inspector', queryAr: 'مراقب جودة',
     aliases: ['quality inspector', 'quality inspectors', 'qc inspector', 'quality controller', 'quality control specialist', 'quality control inspector', 'مراقب جوده', 'مراقبه جوده', 'مراقبين جوده', 'مراقبي جوده',
-      'مسوول جوده', 'اخصائي جوده', 'مشرف جوده', 'فني جوده', 'عمال فرز'] },
+      'مسوول جوده', 'اخصائي جوده', 'مشرف جوده', 'فني جوده', 'عمال فرز', 'عامل فرز', 'عامل جوده', 'عمال جوده'] },
   trd_electrician: { id: 'trd_electrician', track: 'trades', queryEn: 'electrician', queryAr: 'فني كهرباء',
     aliases: ['electrician', 'electricians', 'electrical technician', 'electrical technicians', 'electrical maintenance technician', 'electrical control maintenance technician', 'فني كهرباء', 'فنيين كهرباء', 'فني كهربائي', 'كهربائي',
-      'كهربائيين', 'فني صيانه كهرباء', 'فني صيانه كهربائيه', 'مساعد كهربائي', 'فني كنترول', 'فني سلسيون'] },
+      'كهربائيين', 'فني صيانه كهرباء', 'فني صيانه كهربائيه', 'مساعد كهربائي', 'فني كنترول', 'فني سلسيون', 'فني اول كهرباء', 'فني عام كهرباء'] },
   trd_hvac: { id: 'trd_hvac', track: 'trades', queryEn: 'hvac technician', queryAr: 'فني تكييف وتبريد',
     aliases: ['hvac technician', 'hvac technicians', 'ac technician', 'refrigeration technician', 'فني تكييف', 'فنيين تكييف', 'فني تكييفات', 'فني تبريد', 'فنيين تبريد', 'فني صيانه تبريد', 'فني صيانه تكييف', 'فني صيانه تكييفات',
-      'فني صيانه غرف', 'فني تلاجات', 'فني ثلاجات'] },
+      'فني صيانه غرف', 'فني تلاجات', 'فني ثلاجات', 'فني اول تكييف'] },
   trd_operator: { id: 'trd_operator', track: 'trades', queryEn: 'machine operator', queryAr: 'مشغل ماكينات',
     aliases: ['machine operator', 'machine operators', 'cnc operator', 'cnc technician', 'production operator', 'مشغل ماكينه', 'مشغل ماكينات', 'مشغلين ماكينات', 'مشغلي ماكينات', 'فني تشغيل', 'فنيين تشغيل', 'فني cnc',
-      'فنيين cnc', 'مشغل cnc', 'مشغل فريزه', 'فني خراطه', 'خراط', 'فني مكبس', 'فني مكابس', 'فني حقن', 'فنيين حقن'] },
+      'فنيين cnc', 'مشغل cnc', 'مشغل فريزه', 'فني خراطه', 'خراط', 'فني مكبس', 'فني مكابس', 'فني حقن', 'فنيين حقن', 'عامل مكابس', 'فني فرايز'] },
   trd_mechanic: { id: 'trd_mechanic', track: 'trades', queryEn: 'maintenance technician', queryAr: 'فني صيانة ميكانيكا',
     aliases: ['maintenance technician', 'maintenance technicians', 'mechanical technician', 'mechanical technicians', 'mechanic', 'mechanics', 'فني ميكانيكا', 'فنيين ميكانيكا', 'فني ميكانيكي', 'ميكانيكي', 'ميكانيكيين',
-      'فني صيانه', 'فنيين صيانه', 'فني سيارات', 'ميكانيكا سيارات'] },
+      'فني صيانه', 'فنيين صيانه', 'فني سيارات', 'ميكانيكا سيارات', 'فني اول ميكانيكا', 'عامل صيانه', 'عمال صيانه'] },
   trd_plumber: { id: 'trd_plumber', track: 'trades', queryEn: 'plumber', queryAr: 'سباك',
-    aliases: ['plumber', 'plumbers', 'plumbing technician', 'سباك', 'سباكين', 'فني سباكه', 'فنيين سباكه'] },
+    aliases: ['plumber', 'plumbers', 'plumbing technician', 'سباك', 'سباكين', 'فني سباكه', 'فنيين سباكه', 'فني اول سباكه'] },
   trd_carpenter: { id: 'trd_carpenter', track: 'trades', queryEn: 'carpenter', queryAr: 'نجار',
     aliases: ['carpenter', 'carpenters', 'نجار', 'نجارين', 'فني نجاره', 'مساعد نجار'] },
   trd_welder: { id: 'trd_welder', track: 'trades', queryEn: 'welder', queryAr: 'فني لحام',
-    aliases: ['welder', 'welders', 'welding technician', 'فني لحام', 'فنيين لحام', 'لحام', 'حداد', 'حدادين', 'فني حداده'] },
+    aliases: ['welder', 'welders', 'welding technician', 'فني لحام', 'فنيين لحام', 'لحام', 'حداد', 'حدادين', 'فني حداده', 'فني لحامات'] },
   trd_production: { id: 'trd_production', track: 'trades', queryEn: 'production worker', queryAr: 'عامل انتاج',
     aliases: ['production worker', 'production workers', 'production technician', 'factory worker', 'factory workers', 'packing worker', 'packing workers', 'packaging worker', 'packaging workers', 'عامل انتاج', 'عمال انتاج',
       'وعمال انتاج', 'عاملات انتاج', 'عمال الانتاج', 'فني انتاج', 'فنيين انتاج', 'عامل تعبئه', 'عمال تعبئه', 'لعمال تعبئه', 'تعبئه وتغليف', 'تعبئه و تغليف', 'تغليف وتعبئه', 'تغليف و تعبئه', 'عمال مصنع', 'عمال مصانع', 'عمال لمصنع', 'عمال لمصانع',
-      'عمال تجميع', 'عامل مصنع'] },
+      'عمال تجميع', 'عامل مصنع', 'فني تجميع', 'مشغل انتاج', 'مشغلي انتاج', 'مشغلين انتاج'] },
 };
 
 /** Disciplines beat functions; specific accounting roles beat general accounting. */
@@ -428,7 +428,7 @@ const GATED_ENGINEERING_ALIASES = new Set([
   'core network', 'network', 'cs core', 'ims', 'svc', 'اتصالات', 'الكترونيات',
   'interior design', 'fit out', 'finishing', 'ديكور', 'تشطيبات',
   'automation', 'mechatronics', 'instrumentation', 'plc', 'scada', 'i&c',
-  'ميكاترونكس', 'تحكم', 'اجهزه دقيقه',
+  'ميكاترونكس', 'ميكاترونيكس', 'تحكم', 'اجهزه دقيقه',
   'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement', 'صناعي',
 ]);
 const NEW_SPECIALTY_IDS: readonly SanadRoleId[] = ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'];
@@ -754,9 +754,10 @@ export function seniorityFromYears(minYears: number): SanadSeniority {
 // (company history) are not experience (review G11).
 const YEAR_UNIT = '(?:years?|yrs?|سنوات|سنين|سنه|اعوام|عام|عاما)';
 const RANGE = '(\\d{1,2})\\s*(?:\\+|(?:-|–|to|الي|او|حتي|ل)\\s*\\d{1,2})?';
-const EXP_BEFORE_RE = new RegExp(`(?:خبره|خبرات|experience|exp)[^\\d]{0,25}?${RANGE}\\s*${YEAR_UNIT}`, 'u');
+// «خبرة سنة – السن من 18 إلى 35 سنة»: the number after the age word is the age.
+const EXP_BEFORE_RE = new RegExp(`(?:خبره|خبرات|experience|exp)(?:(?!السن|العمر|\\bage\\b)[^\\d]){0,25}?${RANGE}\\s*${YEAR_UNIT}`, 'u');
 const EXP_AFTER_RE = new RegExp(`${RANGE}\\s*${YEAR_UNIT}\\s*(?:of\\s+)?(?:experience|exp|خبره|من الخبره)`, 'u');
-const TWO_YEARS_RE = /(?:خبره|experience)[^\d]{0,15}(?:سنتين|two years)|(?:سنتين|two years) (?:خبره|of experience|experience)/;
+const ONE_OR_TWO_YEARS_RE = /(?:خبره|experience)[^\d]{0,15}(?:سنتين|سنتان|عامين|two years)|(?:سنتين|two years) (?:خبره|of experience|experience)|خبره (?:لا تقل عن )?(?:سنه|عام)(?!\p{L})/u;
 
 /**
  * Seniority from the parser's minYears when known, else from the text: explicit fresh-graduate wording,
@@ -767,7 +768,7 @@ export function extractSeniority(text: string | null | undefined, minYears?: num
   if (!text) return 'unspecified';
   const t = normalizeText(text);
   if (/fresh grad|fresh graduate|حديث التخرج|حديثي التخرج|حديثي تخرج|no experience|بدون خبره|لا يشترط خبره/.test(t)) return 'fresh_grad';
-  if (TWO_YEARS_RE.test(t)) return 'junior_1_3';
+  if (ONE_OR_TWO_YEARS_RE.test(t)) return 'junior_1_3';
   const m = t.match(EXP_BEFORE_RE) ?? t.match(EXP_AFTER_RE);
   if (m) {
     const years = Number(m[1]);

@@ -91,7 +91,7 @@ export async function mxForPostings(raws: readonly RawPosting[], cache: Map<stri
   return mxForNormalized(raws.map(normalizePosting), cache, deps, deadline);
 }
 
-async function mxForNormalized(postings: readonly NormalizedPosting[], cache: Map<string, MxVerdict>, deps?: MxDeps, deadline?: Deadline): Promise<Record<string, MxVerdict>> {
+export async function mxForNormalized(postings: readonly NormalizedPosting[], cache: Map<string, MxVerdict>, deps?: MxDeps, deadline?: Deadline): Promise<Record<string, MxVerdict>> {
   const domains = [...new Set(postings.flatMap((p) => p.recipient.applyEmail
     ? [p.recipient.applyEmail.slice(p.recipient.applyEmail.lastIndexOf('@') + 1).toLowerCase()] : []))];
   let next = 0;
@@ -141,6 +141,22 @@ export async function storeAll(
     }
   }
   return { ids, partial, stale: false, timedOut: false, pending };
+}
+
+/** One posting takes over a second to store, so a source with hundreds goes side by side. An employer's ads stay in one lane: they share its record. */
+export async function storeInLanes(
+  db: Firestore, postings: readonly NormalizedPosting[], nowMs: number, mx: Record<string, MxVerdict>,
+  s: { postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] },
+  label: string, holidays: ReadonlySet<string>, deadline: Deadline, lanes = 6,
+): Promise<{ pending: number }> {
+  const groups = new Map<string, NormalizedPosting[]>();
+  for (const p of postings) { const key = p.employerNameKey ?? p.sourceJobId; groups.set(key, [...groups.get(key) ?? [], p]); }
+  const queue = [...groups.values()];
+  let pending = 0;
+  await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, async () => {
+    for (let group = queue.shift(); group; group = queue.shift()) pending += (await storeAll(db, group, nowMs, mx, undefined, s, label, holidays, deadline)).pending.length;
+  }));
+  return { pending };
 }
 
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
