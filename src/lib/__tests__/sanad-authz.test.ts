@@ -437,7 +437,7 @@ async function privilegedAuthRevocation() {
   }
   const routes = ['safety', 'gmail', 'plans', 'daily', 'review', 'tailor', 'sim', 'gateway/session',
     'gateway/activate', 'gateway/conversation', 'allocations', 'collect-now', 'funnel-report',
-    'match-preview', 'metrics', 'sim/action', 'supply-report', 'telegram'].map(loadRoute);
+    'match-preview', 'metrics', 'sim/action', 'supply-report', 'telegram', 'chat'].map(loadRoute);
   for (const code of ['auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']) {
     addToken(code); authState.set(code, code);
     const before = handlerAccesses;
@@ -683,7 +683,7 @@ async function sanadPageCapabilities() {
   let op = { uid: 'operator', role: 'admin', access: { role: 'admin', revokes: ['settings.funnel'] } };
   let privilegedReads = 0;
   const adminRoutes = ['allocations', 'collect-now', 'daily', 'funnel-report', 'gmail', 'match-preview',
-    'metrics', 'plans', 'safety', 'sim', 'sim/action', 'supply-report', 'tailor', 'telegram'];
+    'metrics', 'plans', 'safety', 'sim', 'sim/action', 'supply-report', 'tailor', 'telegram', 'chat'];
   const load = (name: string) => {
     const exports = {} as Record<string, (request: NextRequest) => Promise<NextResponse>>;
     const compiled = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
