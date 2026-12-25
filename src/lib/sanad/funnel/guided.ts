@@ -304,10 +304,18 @@ export function createGuided(c: GuidedContext) {
     const wrongAge = h.age !== undefined && !!g().jobs?.some(({ ad }) => ad.ageMin !== undefined && h.age! < ad.ageMin || ad.ageMax !== undefined && h.age! > ad.ageMax);
     if (!heardWork(h) && !wrongAge) {
       if (h.age === undefined && h.years === undefined) return false;
-      apply(h, text); s().unknownCount = 0; ask(`تمام.\n\n${prompt()}`); return true;
+      apply(h, text); s().unknownCount = 0; ask(`${await askedAr(text) ?? 'تمام.'}\n\n${prompt()}`); return true;
     }
     apply(h, text); s().unknownCount = 0;
     await advance(wrongAge && !heardWork(h) ? say.ageAppliedAr : noHousing(text), true); return true;
+  }
+  /** The fixed answer to what people ask before they agree (no model may read it yet). A field, a place or a pay in the same words is a search. */
+  async function askedAr(text: string): Promise<string | null> {
+    if (grammar.trustQuestion(text) || grammar.asksIfBot(text)) return null;
+    const early = grammar.earlyQuestion(text), kind = hear.asked(text);
+    if (early === 'office' && hear.adQuestion(text) !== 'contact' || early === 'licence') return copy.EARLY_ANSWERS[early];
+    if (kind && !heardWork(listen(text))) return say.askedAr(kind, ['in_parts', 'refund', 'few_jobs'].includes(kind) ? await c.offerTerms() : null, !!g().chosen, f());
+    return early === 'age' && (hear.isQuestion(text) || /ينفع/u.test(text)) ? copy.EARLY_ANSWERS.age : null;
   }
   function aboutAds(text: string): string | null {
     const kind = hear.adQuestion(text), { jobs = [], chosen, step } = g();
@@ -581,13 +589,13 @@ export function createGuided(c: GuidedContext) {
       || grammar.privacyRequest(text, false) || grammar.paywallIntent(text) === 'price') return false;
     const intent = grammar.saysOnlyCv(text) ? null : grammar.routingIntent(text), h = listen(text);
     if (st.stage === 'new') c.event('started');
-    if ((intent === 'cv' || intent === 'linkedin') && !heardWork(h)) { await order(intent); return true; }
+    if ((intent === 'cv' || intent === 'linkedin') && !heardWork(h) && !hear.withoutCv(text)) { await order(intent); return true; }
     if (intent === null && (grammar.refusesJob(text) || grammar.leaves(text))) { c.go('routing'); c.reply(copy.JOB_SEARCH_DONE); return true; }
     if (h.closed !== undefined && !h.field) { apply({ ...h, closed: undefined }, text); toClosed(h.closed); return true; }
     apply(h, text);
     if (h.abroad && !h.place) { c.go('job_search'); ask(`${hello()}\n\nبدوّر في مصر بس. لو يناسبك شغل هنا، ${say.askAr(missing(), f())}`); return true; }
     if (!heardWork(h) && h.years === undefined) remindGreeting();
-    await advance(noHousing(text)); return true;
+    await advance(await askedAr(text) ?? noHousing(text)); return true;
   }
   const remindGreeting = (): void => { g().nudge = { kind: 'greeting', dueAtMs: cairoAt(nextCairoYmd(businessYmd(c.now)), '11:00') }; };
   async function turn(m: InboundMessage): Promise<boolean> {
@@ -605,8 +613,19 @@ export function createGuided(c: GuidedContext) {
     if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text)) return false;
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
     if (!['method', 'questions', 'together', 'old_cv'].includes(state.step) && !grammar.saysOnlyCv(text)) {
+      const offered = ['offer', 'plans'].includes(state.step), refuses = hear.withoutCv(text) && !grammar.lacksCv(text);
+      if (!heardWork(listen(text)) && (refuses || grammar.offersCv(text))) { ask(`${!refuses ? say.cvLaterAr(offered) : offered ? say.cvInsideAr : say.cvNotNeededYetAr}\n\n${prompt()}`); return done(); }
       const intent = grammar.routingIntent(text);
-      if ((intent === 'cv' || intent === 'linkedin') && !['offer', 'plans'].includes(state.step)) { await order(intent); return true; }
+      if ((intent === 'cv' || intent === 'linkedin') && !refuses && !offered) { await order(intent); return true; }
+      // Their age or years in the question go to the search first (`searchAgain`).
+      const h = listen(text), told = h.age === undefined && h.years === undefined || offered ? await askedAr(text) : null;
+      if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
+      // Before the offer nobody asked them for money.
+      const held = grammar.holdsBack(text);
+      if (!offered && !hear.paysTooLittle(text) && !heardWork(h)) {
+        if (held === 'later') { c.reply(copy.LATER); return done(); }
+        if (held === 'money' || held === 'after_work' || grammar.budgetObjection(text)) { ask(`${copy.EARLY_ANSWERS.no_pay}\n\n${prompt()}`); return done(); }
+      }
     }
     switch (state.step) {
       case 'ask': {
@@ -643,6 +662,7 @@ export function createGuided(c: GuidedContext) {
         return false;
       }
       case 'jobs': {
+        if (hear.paysTooLittle(text) && !heardWork(listen(text))) { next('why', 'salary'); ask(prompt()!); return done(); }
         const jobs = state.jobs ?? [], answerAr = aboutAds(text);
         if (hear.adQuestion(text) === 'payer') { ask(`${say.paysWhomAr(await c.offerTerms(), f())}\n\n${prompt()}`); return done(); }
         if (answerAr) { ask(`${answerAr}\n\n${prompt()}`); return done(); }
@@ -720,6 +740,7 @@ export function createGuided(c: GuidedContext) {
       const terms = await c.offerTerms();
       ask([choice === 2 ? copy.TRUST_ANSWER : terms && say.priceAr(terms, f()), prompt()].filter(Boolean).join('\n\n')); return done();
     }
+    if (hear.paysTooLittle(text) && !heardWork(listen(text))) { c.go('job_search'); next('why', 'salary'); ask(prompt()!); return done(); }
     const about = aboutAds(text);
     if (about && !grammar.asksHiringGuarantee(text)) { ask(`${about}\n\n${prompt()}`); return done(); }
     if (hear.notSearched(text) && !heardWork(listen(text))) { ask(`${say.notSearchedAr(true)}\n\n${prompt()}`); return done(); }
@@ -756,6 +777,8 @@ export function createGuided(c: GuidedContext) {
     const stopped = s().stage === 'refused';
     if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
+    const told = await askedAr(text);
+    if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.yesNo(text) === 'no' && choice === null;
     if (no) {
@@ -815,7 +838,7 @@ export function createGuided(c: GuidedContext) {
       if (lost === 'work' && s().unknownCount > 0) { toClosed(null); return true; }
       if (lost === 'work' || lost === 'place') { await c.unknown(lost === 'work' ? say.askWorkAgainAr(f()) : say.askPlaceAgainAr(f()), FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true; }
     }
-    await c.unknown(prompt()!, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true;
+    await c.unknown(hear.isQuestion(text) ? `${say.notSureAr(f())}\n\n${prompt()}` : prompt()!, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true;
   }
 
   /** The tick: one reminder after a greeting nobody answered, or the daily look for a job they asked to hear about. */

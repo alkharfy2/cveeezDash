@@ -38,6 +38,8 @@ const EVENT: Record<string, string> = {
   preview_shown: 'عرض المعاينة', preview_none: 'مفيش نتائج معاينة', preview_used_before: 'المعاينة مستخدمة قبل كده', pitch_sent: 'عرض الاشتراك',
   subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك', renewed: 'تجديد', expired: 'انتهاء الاشتراك',
   onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
+  jobs_listed: 'عرض وظايف', job_chosen: 'اختار وظيفة', guided_method: 'اختار طريقة البيانات', guided_answer: 'جاوب سؤال', guided_ready: 'بياناته كملت', guided_nudged: 'رسالة متابعة',
+  payment_method_sent: 'وصلته طريقة الدفع', talent_offered: 'اتعرضت عليه شبكة المواهب', sharing_refused: 'رفض مشاركة ملفه',
 };
 const REASON: Record<string, string> = {
   ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', linkedin_request: 'طلب LinkedIn', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',

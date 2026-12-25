@@ -36,6 +36,30 @@ function Stat({ title, value, sub, tone, truncated = false }: { title: string; v
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`;
 const amount = (api: string, v: number) => api === 'llm' ? usd(v) : String(v);
 
+const SHARES = [[0, 'مقفول'], [0.5, 'نص العملاء الجداد'], [1, 'كل العملاء الجداد']] as const;
+/** The switch of the guided chat (#171). It draws for new customers only: whoever started keeps the style they started with. */
+function ChatShare() {
+  const [share, setShare] = useState<number | null>(null), [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('busy');
+  const call = useCallback(async (init?: { method: 'POST'; body: string }) => {
+    setState('busy');
+    try {
+      const response = await apiFetch('/api/sanad/chat', { cache: 'no-store', ...init, ...(init ? { headers: { 'Content-Type': 'application/json' } } : {}) });
+      if (!response.ok) throw new Error();
+      setShare((await response.json()).config.share); setState(init ? 'saved' : 'idle');
+    } catch { setState('error'); }
+  }, []);
+  useEffect(() => { void call(); }, [call]);
+  return <div className="space-y-2">
+    <p>مين يمشي على الأسلوب الجديد؟</p>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="نسبة الأسلوب الجديد">
+      {SHARES.map(([value, label]) => <Button key={value} size="sm" variant={share === value ? 'default' : 'outline'} aria-pressed={share === value} disabled={state === 'busy'}
+        onClick={() => void call({ method: 'POST', body: JSON.stringify({ share: value }) })}>{label}</Button>)}
+    </div>
+    <p role="status" className={`text-xs ${state === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}>{state === 'error' ? 'التغيير ماتحفظش. حاول تاني.'
+      : state === 'saved' ? 'اتحفظ ✅ هيمشي على أي عميل جديد من دلوقتي.' : 'التغيير بيمشي على العملاء الجداد بس. اللي بدأ بأسلوب بيكمّل عليه.'}</p>
+  </div>;
+}
+
 export default function SanadMetricsPage() {
   const [data, setData] = useState<SanadMetricsView | null>(null), [scope, setScope] = useState<'live' | 'test'>('live');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -139,7 +163,9 @@ export default function SanadMetricsPage() {
           <p>{data.modelCompare.firstSale ? <>أول بيعة: <strong>{providerLabels[data.modelCompare.firstSale.by] ?? data.modelCompare.firstSale.by}</strong> يوم {new Date(data.modelCompare.firstSale.atMs).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo' })}</> : 'لسه مفيش بيعة من ساعة ما المقارنة بدأت.'}</p>
           <p className="text-xs text-muted-foreground">كل عميل بيرد عليه موديل واحد من الأول للآخر، والتقسيم نص ونص. بيعة واحدة ممكن تبقى صدفة؛ الحكم على نسبة اللي وصلوا للدفع لما كل موديل يرد على 100 عميل على الأقل.</p>
         </CardContent></Card>}
-        {data.chatCompare?.styles.some(m => m.customers > 0) && <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>المقارنة بين أسلوبين للمحادثة</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+        {(scope === 'live' || data.chatCompare?.styles.some(m => m.customers > 0)) && <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>المقارنة بين أسلوبين للمحادثة</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          {scope === 'live' && <ChatShare />}
+          {data.chatCompare?.styles.some(m => m.customers > 0) ? <>
           <PartialNote truncated={data.chatCompare.truncated} />
           <div className="overflow-x-auto"><table className="w-full text-right">
             <thead className="text-muted-foreground"><tr>{['الأسلوب', 'عملاء جداد', 'شافوا وظايف', 'وصلوا لبيانات الدفع', 'دفعوا'].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
@@ -148,6 +174,7 @@ export default function SanadMetricsPage() {
               {[m.jobs, m.toPay, m.paid].map((n, i) => <td key={i} className="p-2">{n} ({pct(m.customers ? n / m.customers : null)})</td>)}</tr>)}</tbody>
           </table></div>
           <p className="text-xs text-muted-foreground">كل عميل جديد بيمشي على أسلوب واحد من الأول للآخر. احكم لما كل أسلوب يوصل لـ100 عميل على الأقل.</p>
+          </> : <p className="text-muted-foreground">لسه مفيش عملاء على الأسلوبين. الأرقام هتظهر هنا مع أول عميل.</p>}
         </CardContent></Card>}
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           <PartialNote truncated={data.o7.truncated} />

@@ -5,6 +5,8 @@ import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
+import { readChatConfig, saveChatConfig } from '../sanad/funnel/chat-config';
+import { ensureConversation } from '../sanad/funnel/store';
 import { dayKey } from '../gateway/gateway-autosend';
 import { CHAT_COMPARE_SINCE_MS, loadChatCompare, loadModelCompare, metricsView, MODEL_COMPARE_SINCE_MS } from '../sanad/metrics/view';
 
@@ -194,6 +196,16 @@ async function main() {
     await chat('s1', 'guided', ['started', 'jobs_listed', 'jobs_listed', 'payment_method_sent', 'activated']); await chat('s2', 'guided', ['started']);
     await chat('s3', 'classic', ['started', 'jobs_listed', 'preview_shown']); await chat('s4', null, ['started', 'activated']); await chat('s5', 'guided', ['started', 'activated'], { transport: 'sim' });
     assert.deepEqual(await loadChatCompare(db, 'live'), { truncated: false, styles: [{ style: 'guided', customers: 2, jobs: 1, toPay: 1, paid: 1 }, { style: 'classic', customers: 1, jobs: 1, toPay: 0, paid: 0 }] });
+    // Its switch: nobody until an admin says so, each change with who made it, and the next new customer is drawn from it.
+    assert.equal((await readChatConfig(db)).share, 0);
+    for (const bad of [null, {}, { share: 2 }, { share: -1 }, { share: '1' }, { share: 1, extra: true }]) assert.deepEqual(await saveChatConfig(db, bad, { by: 'admin1', nowMs }), { ok: false });
+    assert.deepEqual(await saveChatConfig(db, { share: 1 }, { by: 'admin1', nowMs }), { ok: true, config: { share: 1, updatedBy: 'admin1', updatedAtMs: nowMs } });
+    const audits = await db.collection('sanad_config_audit').where('doc', '==', 'chat').get();
+    assert.deepEqual(audits.docs.map(d => [d.data().by, d.data().before.share, d.data().after.share]), [['admin1', 0, 1]]);
+    const fresh = (convId: string) => ensureConversation(db, { convId, numberHash: 'h', transport: 'gateway', gateway: { conversationId: convId, session: SESSION }, nowMs } as Parameters<typeof ensureConversation>[1]);
+    assert.equal((await fresh('n1')).state.style, 'guided');
+    await saveChatConfig(db, { share: 0 }, { by: 'admin1', nowMs });
+    assert.equal((await fresh('n2')).state.style, 'classic'); assert.equal((await fresh('n1')).state.style, 'guided', 'who started keeps their style');
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
   } finally { mock.restoreAll(); await deleteApp(app); }
 }

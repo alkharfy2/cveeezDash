@@ -42,7 +42,7 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
     nextListTime: async () => cairoAt('2026-12-28', '10:00'),
     masterApproved: async () => ({ hash: 'h1', version: 1 }),
     approveMaster: async () => ({ ok: true }),
-    buildMaster: async () => ({ ok: true, hash: 'h1', version: 1, document: { fileId: 'f1', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: '' } }),
+    buildMaster: async () => ({ ok: true, hash: 'h1', version: 1, missingContact: ['email'], document: { fileId: 'f1', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: '' } }),
     gmailAvailable: () => true, gmailConnected: async () => false,
     gmailCommand: async (...args: unknown[]) => { note('gmailCommand', ...args); return 'https://sanad.test/connect/x'; },
     priceTextAr: async () => null, paymentInstructionsAr: async () => null, profileId: () => 'p1',

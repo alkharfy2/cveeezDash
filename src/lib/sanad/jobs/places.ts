@@ -222,10 +222,21 @@ function foreignWorkPlace(rawText: string): boolean {
   return false;
 }
 
+const words = (list: string): ReadonlySet<string> => new Set(list.split(' '));
+const OTHER_LANGUAGES = words('het een van voor wij jij jou jouw onze niet bent naar ook op je und der die das für mit wir oder sie nicht zu den im les des et vous nous dans avec votre vos pour une della sono una nel per di los las para con por el del ve bir ile için');
+const ENGLISH = words('the and of to with for our you we are is will in a');
+/** An ad in another language that never names Egypt: Indeed files a few of them under Cairo («Chauffeur C … in Culemborg», 2026-12-25).
+ * A call centre that hires German speakers here says so in English or names its city. */
+function writtenForAbroad(text: string): boolean {
+  if (/\p{Script=Arabic}|egypt|égypt|ägypt|egitto|egipto|cairo|kairo|caïro|caire|alexandri/iu.test(text)) return false;
+  const all = text.toLowerCase().match(/\p{L}+/gu) ?? [], other = all.filter(word => OTHER_LANGUAGES.has(word)).length;
+  return other >= 10 && other > 2 * all.filter(word => ENGLISH.has(word)).length;
+}
+
 /** Keep title and body cues independent, including when rechecking legacy postings. */
 export function hasForeignWorkplace(title: unknown, description: unknown): boolean {
   return (typeof title === 'string' && foreignWorkPlace(title))
-    || (typeof description === 'string' && foreignWorkPlace(description));
+    || (typeof description === 'string' && (foreignWorkPlace(description) || writtenForAbroad(description)));
 }
 
 export function resolvePlace(text: string | null | undefined): PlaceResult {
