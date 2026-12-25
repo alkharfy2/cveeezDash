@@ -2,7 +2,7 @@
  * Every word of the guided conversation (#171). The owner approved the wording on 2026-12-25; what changes with the customer is only
  * how they are addressed: masculine until their own words say they are a woman. No price, number or account is written here: they come from «باقات سند».
  */
-import { mobilesIn, paymentAmountAr, refundAnswerAr, TALENT_LINK } from './copy';
+import { mobilesIn, paymentAmountAr, PRIVACY_URL, refundAnswerAr, TALENT_LINK } from './copy';
 import { normalizeLoose } from '@/lib/funnel/arabic';
 import type { JobAd, Licence } from './ad-details';
 import type { GuidedAsk, GuidedCv, GuidedJob, PastJob } from './guided-state';
@@ -133,13 +133,18 @@ export const plansPromptAr = (f: F): string => `${write(f)} رقم المدة.`;
 export const chosenPlanAr = (terms: OfferTerms, plan: 'trial' | 'month'): string => { const one = plan === 'month' && terms.month ? terms.month : terms.trial; return `اختيارك: ${one.durationAr} بـ${one.priceEgp} جنيه.`; };
 
 /** The consent and the way to give the data are one question: a number accepts and chooses. */
-export const METHOD_CORE = 'هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو ';
+const noticeAr = (f: F): string => paragraphs('محتاج بياناتك عشان أكتب الـCV، وأبعت ملفك ورقمك لشركات بتوظّف.',
+  `هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو ${w(f, 'طلبت', 'طلبتي')}. وملخص من غير اسمك ورقمك ممكن يظهر على موقعنا.\nتفاصيل الخصوصية: ${PRIVACY_URL}`);
+/** The first wording named no company. A copy of it that is still on its way asks what it says, and nothing more. */
+const FIRST_WORDING = 'محتاج بياناتك عشان أكتب الـCV. هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو ';
 export function methodAr(hasFile: boolean, f: F): string {
-  return paragraphs(`محتاج بياناتك عشان أكتب الـCV. ${METHOD_CORE}${w(f, 'طلبت', 'طلبتي')}.`, [
+  return paragraphs(noticeAr(f), [
     `لو ${w(f, 'موافق، اختار', 'موافقة، اختاري')} الطريقة:`, option('الطريقة الأولى', '1️⃣', 'أسألك سؤال سؤال'), option('الطريقة التانية', '2️⃣', 'أبعتلك كل الأسئلة مرة واحدة'),
     option('الطريقة التالتة', '3️⃣', hasFile ? `أقرا الـCV اللي ${w(f, 'بعتّه', 'بعتيه')}` : `${w(f, 'تبعتلي', 'تبعتيلي')} CV قديم`)].join('\n'));
 }
-export const isMethodQuestion = (text: string): boolean => text.includes(METHOD_CORE);
+/** Word for word: a changed word is another notice and needs its own version. */
+export const guidedNotice = (text: string): 'consent-g2' | 'consent-g1' | null => text.includes(noticeAr(false)) || text.includes(noticeAr(true)) ? 'consent-g2'
+  : text.includes(FIRST_WORDING) ? 'consent-g1' : null;
 export const methodPromptAr = (f: F): string => `لو ${w(f, 'موافق', 'موافقة')}، ${write(f)} رقم الطريقة: 1 أو 2 أو 3.`;
 export const refusedAr = (f: F): string => `تمام، مش هسجّل أي بيانات. لو ${w(f, 'غيّرت', 'غيّرتي')} رأيك، ${write(f)} «موافق».`;
 export const refusedPromptAr = (f: F): string => `لو ${w(f, 'حابب', 'حابة')} نكمّل، ${write(f)} «موافق».`;

@@ -216,3 +216,7 @@ export function struckLines(text: string, lines: readonly string[]): number[] {
   return score.flatMap((n, i) => n === best ? [i] : []);
 }
 export const denies = (text: string): boolean => /(?:^| )(?:مش|لا|شيل\S*|غلط|من غير|بلاش|ماعدا|م\S{3,}ش|مكنتش|ماكنتش)(?: |$)/u.test(loose(text));
+
+/** «لسه مشتغلتش», «ما اشتغلتش قبل كده»: no job to write down. «ما اشتغلتش غير في محل هدوم» names one. */
+export const neverWorked = (text: string): boolean => { const said = normalizeLoose(text);
+  return /^(?:(?:لا|لسه|لسا|انا|بصراحه|والله) )*(?:(?:ما ?|م)ا?شتغلتش|عمري ما ا?شتغلت)(?: \S+){0,3}$/u.test(said) && !/(?:^| )(?:غير|الا|بس|لكن)(?: |$)/u.test(said); };

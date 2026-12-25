@@ -16,10 +16,10 @@ const doc = (s: FunnelState, more: Record<string, unknown> = {}) => ({ subjectId
 const row = (patch: Partial<TalentRow> = {}): TalentRow => ({ ...talentRow('c1', doc(state()))!, ...patch });
 
 // ── Who is in the pool ──
-for (const old of ['consent-v2', 'consent-v3', 'consent-v4', 'consent-v4-file', 'consent-v4-details']) {
+for (const old of ['consent-v2', 'consent-v3', 'consent-v4', 'consent-v4-file', 'consent-v4-details', 'consent-g1']) {
   assert.equal(sharesWithEmployers(old), false); assert.equal(talentRow('c1', doc(state({}, old))), null, `${old} said «only to find you work»`);
 }
-for (const version of ['consent-v5', 'consent-v5-file', 'consent-v5-details']) assert(talentRow('c1', doc(state({}, version))), version);
+for (const version of ['consent-v5', 'consent-v5-file', 'consent-v5-details', 'consent-g2']) assert(talentRow('c1', doc(state({}, version))), version);
 assert.equal(sharesWithEmployers(undefined), false);
 assert.equal(talentRow('c1', doc(state({ consent: null }))), null);
 assert.equal(talentRow('c1', doc(state({ stoppedAtMs: NOW }))), null, '«وقف» takes them out');

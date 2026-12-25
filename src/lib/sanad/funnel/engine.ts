@@ -920,6 +920,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   // Notices already sent before versioning the question used the previous wording.
   function processingVersion(): string { return s.processingNotice?.version ?? 'consent-v2'; }
+  /** What holds for this person: a yes to a notice that names no company, the same notice still waiting for its answer, or a no to the sharing
+   * means their data stays with the job search. */
+  function privacyDetails(): string {
+    const told = s.consent?.version ?? s.processingNotice?.version;
+    return s.noSharingAtMs != null || told != null && !sharesWithEmployers(told) ? copy.PRIVACY_DETAILS_JOBS_ONLY : copy.PRIVACY_DETAILS;
+  }
   function processingReplyIsCurrent(): boolean {
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
@@ -1532,7 +1538,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const guided = createGuided({
     state: () => s, now, message, services, service, entitled, pool, reply, silent: () => { cardOnItsWay = true; }, stagePrompt, event, go, handoff, unknown, orderAtOffer,
     searchQuery, hearWishes, offerTerms, forgetTerms: () => { offerCache = null; waysCache = undefined; }, waysToPay, paymentOffer: plan => paymentOffer(null, plan), showMethods,
-    answerDoubt, answerByAi, consentCurrent: processingReplyIsCurrent, grantProcessing, acceptFile, queueFile, runExtraction: () => runExtraction(false),
+    answerDoubt, answerByAi, consentCurrent: processingReplyIsCurrent, privacyDetails, grantProcessing, acceptFile, queueFile, runExtraction: () => runExtraction(false),
     refuseProcessing: text => {
       result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused', reply: normalizeLoose(text).slice(0, 40), inboundId: inboundId!, atMs: now });
       event('consent_refused'); go('refused'); purgePending();
@@ -2112,8 +2118,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** «شغل مبيعات في طنطا» is a search even after the payment methods; anything vaguer there is about the payment. */
   function namesFieldAndPlace(text: string): boolean { const { field, place } = searchChoices(text); return !!field && !!place; }
   /** Shared deterministic intents run before stage-specific free-text intake. */
-  /** What holds for this person: an older yes, the guided question (it names no companies) or a no to the sharing means their data stays with the job search. */
-  const privacyDetails = (): string => s.noSharingAtMs != null || (s.consent ? !sharesWithEmployers(s.consent.version) : s.style === 'guided') ? copy.PRIVACY_DETAILS_JOBS_ONLY : copy.PRIVACY_DETAILS;
   async function answerConversation(text: string): Promise<boolean> {
     if (grammar.looksLikeJobPost(text)) return false;
     if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
