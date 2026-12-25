@@ -49,7 +49,7 @@ function yearsIn(text: string, asked: boolean): number | null {
 /** The years as one item of the list they were asked for: «كاشير، سنة، القاهرة», or «سنة» alone. */
 export function listedYears(text: string): number | null {
   for (const part of text.split(/[،,\n]+/u).map(loose)) {
-    if (/^(?:سنه|سنه واحده|مفيش|من غير|بدون)$/u.test(part)) return part.startsWith('سنه') ? 1 : 0;
+    if (/^(?:سنه|سنه واحده|مفيش|من غير|بدون|معنديش|ماعنديش|ما عنديش|لا يوجد|صفر)$/u.test(part)) return part.startsWith('سنه') ? 1 : 0;
     const n = /^\d{1,2}$/u.test(part) ? +part : COUNT[part] ?? null;
     if (n !== null && n < 18) return n;
   }
@@ -78,13 +78,29 @@ export function saidLicence(text: string, asked = false): Licence | null {
   return has(value, 'خاصه|خاص|ملاكي|عاديه') ? 'private' : null;
 }
 
+const PAY_WORDS: Record<string, number> = { 'اتناشر': 12, 'خمستاشر': 15, 'خمسه عشر': 15, 'عشرين': 20 };
 /** «عايز 6000», «مش أقل من 7000», «8 آلاف». */
 export function saidSalary(text: string, asked = false): number | null {
   const value = loose(text.replace(/(\d)[,٬،](?=\d{3})/gu, '$1'));
   if (!asked && !has(value, 'مرتب|راتب|مرتبه|بمرتب|براتب')) return null;
   const full = /(?<!\d)(\d{4,5})(?!\d)/u.exec(value), thousands = /(?<!\d)(\d{1,2}) ?(?:الاف|الف|تلاف)(?= |$)/u.exec(value);
-  const n = full ? +full[1] : thousands ? +thousands[1] * 1000 : null;
+  // Asked «يبدأ من كام؟»: «10» and «من عشرة» are thousands.
+  const few = !asked || full || thousands ? null : /(?<!\d)(\d{1,2})(?!\d| ?(?:سنه|سنين|سنوات|اولاد|عيال|شهور|شهر|ساعه|ساعات|ايام|يوم))/u.exec(value)?.[1] ?? value.split(' ').map(word => PAY_WORDS[word] ?? COUNT[word]).find(Boolean);
+  const n = full ? +full[1] : thousands ? +thousands[1] * 1000 : few && +few >= 3 ? +few * 1000 : null;
   return n !== null && n >= 2000 && n <= 90_000 ? n : null;
+}
+
+const CANNOT = /(?:^| )(?:ما ?ينفع\S*|مينفع\S*|مش (?:ه)?(?:ينفع\S*|قدر|اقدر))(?: (?:اروح|انزل|اسافر|اشتغل))?(?: (?:في|ف|ل))? (\S+)( \S+)?/gu;
+/** The place in their words, and whether they turned another one down. «أنا من الغربية ما ينفعش القاهرة» is in الغربية; «كنت شغال في الشيخ زايد، من الدقهلية» lives in الدقهلية. */
+export function saidPlace(text: string): { place: ReturnType<typeof customerPlace>['place']; refused: boolean } {
+  const value = loose(text.replace(/[.،,؛\n]+/gu, ' ')).replace(/\s+/gu, ' ');
+  const lives = value.replace(/(?:^| )(?:كنت|اشتغلت)(?: \S+){1,9}?(?= (?:و)?(?:انا )?(?:من|ساكن|ساكنه|مقيم|مقيمه|عايش|عايشه) )/u, ' ');
+  const now = lives !== value && customerPlace(lives).place?.governorate ? lives : value;
+  const at = (name: string): boolean => !!customerPlace(name).place;
+  // One word («القاهرة») or two («كفر الشيخ»).
+  const kept = now.replace(CANNOT, (all, one: string, more = '') => at(one) ? ` ${more}` : at(one + more) ? ' ' : all)
+    .replace(/(\S+ )?(\S+) (?:بعيد|بعيده)(?= |$)/gu, (all, before = '', one: string) => at(one) ? before : at(before + one) ? ' ' : all);
+  return { place: customerPlace(kept).place, refused: kept !== now };
 }
 
 /** The customer's own name for work Sanad does not search: «تمريض في مستشفى». Null when it is lost inside a long sentence. */
