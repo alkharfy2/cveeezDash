@@ -171,7 +171,7 @@ async function main() {
     }, { gatewayConversationId: id(22) });
     assert.equal((await place.ref.get()).data()!.reason, 'prompt_superseded');
     assert.ok(sent.length >= 1 && !sent.includes(place.text), sent.join('|'));
-    // (7) The guided chat (#171): each step says all it knows, so the newest one goes out alone; the greeting always goes.
+    // (7) The guided chat (#171): each step says all it knows, so the newest one goes out alone; the greeting always goes, without the three questions they answered already (#174).
     await db.doc('sanad_config/chat').set({ share: 1 }); sent.length = 0;
     await inbound(230, 'السلام عليكم'); await run(230); await inbound(230, 'كول سنتر'); await run(230); await inbound(230, 'خبرة ٣ سنين'); await run(230); await inbound(230, 'الجيزة'); await run(230);
     const steps = (await outbox(230)).map(d => d.text); assert.equal(steps.length, 4, steps.join('\n---\n'));
@@ -179,7 +179,8 @@ async function main() {
       claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
       send: async (_s, _a, text, beforeSend) => { if (!await beforeSend()) return { aborted: true }; sent.push(text); return 'provider-' + randomUUID(); },
     }, { gatewayConversationId: id(230) });
-    assert.deepEqual(sent, [steps[0], steps[3]]); assert.match(sent[1], /هدوّرلك بالبيانات دي/u);
+    const hello = steps[0].slice(0, steps[0].indexOf('\n\nاكتبلي 3 حاجات')); assert.match(hello, /أنا سند/u); assert(hello.length < steps[0].length);
+    assert.deepEqual(sent, [hello, steps[3]]); assert.match(sent[1], /هدوّرلك بالبيانات دي/u);
     await db.doc('sanad_config/chat').delete();
     console.log('✓ pieces of one request are read together and an answered question is not sent');
 

@@ -180,8 +180,10 @@ export function createGuided(c: GuidedContext) {
     if (!owns() || !g().question) return null;
     const { step, cv } = g(), put = (one: string): string => f() ? say.forWomanAr(one) : one;
     const whole = step === 'confirm' ? confirmText() : step === 'together' ? say.togetherAr(!f(), f()) : step === 'method' && s().stage !== 'refused' ? say.methodAr(!!s().cvParts.length, f()) : null;
-    const short = prompt(), found = [whole, short].find(one => one && text.endsWith(put(one)));
-    if (!found) return null;
+    const short = prompt(), two = step === 'ask' && text.includes(say.TWO_LEFT) ? text.slice(text.lastIndexOf(say.TWO_LEFT)) : null;
+    const found = [whole, two, short].find(one => one && text.endsWith(put(one)));
+    // It asks, in words that belong to the answer above: it stands for a newer question and nothing of it is cut.
+    if (!found) return [...asked].some(one => text.endsWith(one) || text.endsWith(put(one))) ? { topic: 'inside', at: text.length, weight: 1 } : null;
     const version = consentNoticeVersion(text);
     const topic = version !== null || step === 'method' && s().stage !== 'refused' ? 'consent' : ['guided', step, g().ask ?? '', cv?.jobs.length ?? ''].join(':');
     // «شغلك ومحافظتك إيه؟» and «في أنهي محافظة؟» are one step and two questions: the words decide.

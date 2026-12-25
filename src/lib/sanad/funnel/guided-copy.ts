@@ -25,10 +25,11 @@ const EXAMPLE = 'مثال: خدمة عملاء، 3 سنين، القاهرة';
 export type SearchAsk = keyof typeof ASKS;
 
 export const helloAr = (morning: boolean): string => `${morning ? 'صباح' : 'مساء'} الخير 👋\nأنا سند، مساعد ذكاء اصطناعي من CVeeez. بدوّرلك على شغل في مصر، وهبعتلك دلوقتي لحد 3 وظايف مجانًا.`;
+export const TWO_LEFT = 'فاضل سؤالين:';
 /** What is still missing, in one message. All three have an example, one alone is a plain question. */
 export function askAr(missing: readonly SearchAsk[], f: F): string {
   if (missing.length === 3) return `${write(f)}لي 3 حاجات في رسالة واحدة:\n${missing.map(id => `• ${ASKS[id](f)}`).join('\n')}\n\n${EXAMPLE}`;
-  if (missing.length === 2) return `فاضل سؤالين:\n${missing.map(id => `• ${ASKS[id](f)}`).join('\n')}`;
+  if (missing.length === 2) return `${TWO_LEFT}\n${missing.map(id => `• ${ASKS[id](f)}`).join('\n')}`;
   const [one] = missing;
   return one === 'years' ? `${ASKS.years(f)} لو من غير خبرة، ${write(f)} «من غير خبرة».`
     : one === 'work' ? `${ASKS.work(f)}\nمثال: خدمة عملاء، كاشير، سواق.` : ASKS.place(f);

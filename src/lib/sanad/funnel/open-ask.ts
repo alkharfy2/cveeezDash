@@ -70,6 +70,9 @@ function withoutAsk(text: string, ask: OpenAsk): string | null {
   return !body || /^(?:تمام|حاضر|ماشي)[\s.،!👍👌✅🙏]*$/u.test(body) ? null : body;
 }
 
+/** «لو يناسبك شغل هنا، …», a list whose last line is the question: one sentence, and half of it is never sent. */
+const halfSaid = (text: string, ask: OpenAsk): boolean => /[•:،,-]$/u.test(text.slice(0, ask.at).trimEnd());
+
 /** `seen` is on their screen: does it already ask what `next` asks? */
 function asksAlready(seen: OpenAsk, next: OpenAsk): boolean {
   if (seen.topic !== next.topic || next.topic === 'inside') return false;
@@ -114,7 +117,7 @@ export type ReplyDecision =
 export function decideReply(reply: QueuedReply, triggerAtMs: number, later: readonly QueuedReply[], sent: readonly SentAsk[]): ReplyDecision {
   const { ask } = reply, shown = onScreen(reply, triggerAtMs, sent);
   if (shown?.copy) return { send: 'rest', text: null, dropped: 'copy', proof: shown.seen };
-  if (!ask || ask.at >= reply.text.length) return { send: 'whole', asks: false };
+  if (!ask || ask.at >= reply.text.length || halfSaid(reply.text, ask)) return { send: 'whole', asks: false };
   if (!shown && !overtaken(ask, reply.stage, later)) return { send: 'whole', asks: true };
   const rest = withoutAsk(reply.text, ask);
   // The same answer again, already read or about to be: once is enough.

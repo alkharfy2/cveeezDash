@@ -1,5 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { chat } from './sanad-guided-chat';
 import * as copy from '../sanad/funnel/copy';
 import { decideReply, openAsk, SENT_KEPT, type QueuedReply, type SentAsk } from '../sanad/funnel/open-ask';
 import { CARD_CHOICES, CARD_HEAD } from '../sanad/funnel/profile';
@@ -110,4 +111,26 @@ assert.deepEqual(decideReply(reply(copy.CONSENT_NOTICE, 'consent', 'two'), 10, [
   }
   assert(cut > 1000 && asked > 3000, `the property was exercised: ${cut} cut, ${asked} asked`);
 }
-console.log('✓ one live question: every answer leaves, a question only while it is the one to ask');
+async function guided() {
+  // The guided chat (#171): what stays when a newer question follows is a whole thought, never half a list.
+  const after = async (lines: string[]): Promise<string | null> => {
+    const c = chat(); let text = '', reply: QueuedReply = { text };
+    for (const said of lines) {
+      c.wait(60_000); const { result } = await c.input(c.message('text', said)), at = result.replies.length - 1, last = result.replies[at];
+      assert(last.kind === 'text'); text = last.text; reply = { text, stage: result.state.stage, ...(result.asks?.[at] ? { ask: result.asks[at]! } : {}) };
+      const rest = decideReply(reply, 1, [{ text: 'x', stage: 'other' }], []), left = rest.send === 'whole' ? text : rest.text;
+      assert(left === null || text.startsWith(left) && !/[•:،]$/u.test(left), `${said}: ${left}`);
+    }
+    const kept = decideReply(reply, 1, [{ text: 'x', stage: 'other' }], []); return kept.send === 'whole' ? text : kept.text;
+  };
+  assert.match((await after(['السلام عليكم']))!, /أنا سند[^]*مجانًا\.$/u);
+  assert.equal(await after(['السلام عليكم', 'كاشير']), 'فهمت: كاشير.', 'both questions go, not the second one alone');
+  assert.equal(await after(['كاشير', 'سنتين']), 'فهمت: كاشير، سنتين.');
+  assert.equal(await after(['كاشير', 'سنتين', 'الجيزة']), null, 'their data is shown again under the newer reply');
+  const list = (await after(['كاشير الجيزة سنتين', '1']))!; assert.match(list, /الوظيفة التالتة/u); assert(!list.includes('اكتب رقمها'));
+  // The offer explains what they pay for: nothing of it is cut. «في مصر بس. لو يناسبك…» is one sentence with its questions.
+  assert.match((await after(['كاشير الجيزة سنتين', '1', '1']))!, /«باقات»\.$/u);
+  assert.match((await after(['عايزة شغل في السعودية']))!, /لو يناسبك شغل هنا[^]*3 حاجات/u);
+  assert.match((await after(['كاشير الجيزة سنتين', '1', '1', '1', 'بكام']))!, /^أسبوع بـ250[^]*طريقة التقديم\.$/u);
+}
+guided().then(() => console.log('✓ one live question: every answer leaves, a question only while it is the one to ask'), error => { console.error(error); process.exitCode = 1; });
