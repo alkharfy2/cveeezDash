@@ -216,17 +216,17 @@ async function main() {
   assert.deepEqual(committed.state.processingNotice, stored.processingNotice);
   // The same race when the turn asks again: the delivery of the earlier menu and notice answers for the new copies.
   const old = { atMs: NOW - 3000, inboundId: 'synthetic-menu', index: 0 }, asked = { atMs: NOW, inboundId: 'synthetic-delivery-again', index: 0 };
-  for (const version of ['consent-v4', 'consent-v4-details']) for (const menu of [old, asked]) {
+  for (const version of ['consent-v5', 'consent-v5-details']) for (const menu of [old, asked]) {
     const doc = structuredClone({ ...conv, state: stored }), next = structuredClone(stored);
     doc.state.jobSearch = { menu: { ...old, sentAtMs: NOW - 2000, messageRef: 'synthetic-menu-ref' } }; next.jobSearch = { menu: { ...menu } };
-    doc.state.processingNotice = { ...old, version: 'consent-v4', sentAtMs: NOW - 2000, messageRef: 'synthetic-notice-ref' }; next.processingNotice = { ...asked, version };
+    doc.state.processingNotice = { ...old, version: 'consent-v5', sentAtMs: NOW - 2000, messageRef: 'synthetic-notice-ref' }; next.processingNotice = { ...asked, version };
     const store = memoryDb({ 'sanad_conversations/synthetic-conv': doc });
     await commitTurn(store.db, { convId: 'synthetic-conv', owner: 'synthetic-lease', nowMs: NOW, state: next,
       transcript: [], inboundId: 'synthetic-delivery-again', consents: [], handoff: null, events: [], rotateSubject: false });
     const after = (store.docs.get('sanad_conversations/synthetic-conv') as Conversation).state;
     const seen = after.jobSearch!.menu!; assert.equal(seen.firstSentAtMs ?? seen.sentAtMs, NOW - 2000);
     assert.ok(seen.messageRef === 'synthetic-menu-ref' || seen.priorRefs?.includes('synthetic-menu-ref'));
-    assert.equal(after.processingNotice?.firstSentAtMs, version === 'consent-v4' ? NOW - 2000 : undefined, 'the short notice never answers for the details');
+    assert.equal(after.processingNotice?.firstSentAtMs, version === 'consent-v5' ? NOW - 2000 : undefined, 'the short notice never answers for the details');
   }
   console.log('PASS extra: concurrent delivery references survive a turn committing an older snapshot');
 }

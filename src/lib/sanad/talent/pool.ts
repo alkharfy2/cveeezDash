@@ -19,7 +19,7 @@ export const TALENT_REQUESTS = 'sanad_talent_requests';
 export const POOL_CAP = 3_000, SHARES_CAP = 500, EXPORT_CAP = 100;
 
 const FIELDS = ['subjectId', 'purge', 'gateway', 'updatedAtMs', 'state.synthetic', 'state.consent', 'state.erasureRequestedAtMs', 'state.freshStartAtMs',
-  'state.stoppedAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers'] as const;
+  'state.stoppedAtMs', 'state.noSharingAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers'] as const;
 type PoolDoc = Pick<Conversation, 'subjectId' | 'purge' | 'gateway' | 'updatedAtMs' | 'state'>;
 export interface TalentShare { company: string; jobTitle: string; byUid: string; atMs: number; convIds: string[]; subjectIds: string[] }
 
@@ -27,7 +27,7 @@ export interface TalentShare { company: string; jobTitle: string; byUid: string;
 export function talentRow(id: string, doc: Partial<PoolDoc> | undefined): TalentRow | null {
   const s = doc?.state, p = s?.profile;
   if (!doc?.gateway || !s || !p || s.synthetic || !s.consent || !sharesWithEmployers(s.consent.version)) return null;
-  if (erasureActive(s, doc.purge) || s.stoppedAtMs != null) return null;
+  if (erasureActive(s, doc.purge) || s.stoppedAtMs != null || s.noSharingAtMs != null) return null;
   const facts = (type: string) => (p.facts ?? []).filter(fact => fact.type === type).map(fact => fact.valueAr).slice(0, 4);
   const answers = s.onboarding?.answers;
   return {

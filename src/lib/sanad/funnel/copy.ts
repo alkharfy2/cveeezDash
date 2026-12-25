@@ -93,16 +93,19 @@ export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
 /** Shown once, under the first question about field or city. */
 /** Above the question, never under it: «لمسحه اكتب «امسح بياناتي»» as the last line was typed back as the next step, and four people a day erased
  * themselves (campaign 2026-12-23). */
-export const SEARCH_PRIVACY = '🔒 كلامك بنستخدمه للبحث عن شغل ليك بس، وبيتخزّن على سيرفرات خارجية، وبنمسحه وقت ما تطلب.';
+export const SEARCH_PRIVACY = '🔒 كلامك بنستخدمه عشان ندوّرلك على شغل، وبيتخزّن على سيرفرات خارجية، وبنمسحه وقت ما تطلب.';
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
+/** consent-v5 (#166, owner: one consent for everything): companies and the site are named in the question itself, the page has the rest. */
+export const PRIVACY_URL = 'https://sanad.cveeez.net/privacy';
+const WHERE_IT_GOES = `سيرفرات خارجية، وملخص من غير اسمك ورقمك ممكن يظهر على موقعنا. تفاصيل الخصوصية: ${PRIVACY_URL}`;
 export const EARLY_FILE_NOTICE = [
-  'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي وأبعتلك أنسب الوظايف ليك على واتساب مجانًا؟',
-  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
+  'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي، وأبعتلك أنسب الوظايف ليك على واتساب مجانًا، وأبعت ملفك ورقمك لشركات بتوظّف؟',
+  `مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على ${WHERE_IT_GOES}`,
   CONSENT_CHOICES,
 ].join('\n');
 export const CONSENT_NOTICE = [
-  'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
+  'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي، ويبعتلك وظايف على واتساب، ويبعت ملفك ورقمك لشركات بتوظّف؟',
+  `بياناتك بتتحلّل وبتتخزّن على ${WHERE_IT_GOES}`,
   // The choices stay last, and no other word is quoted: «للتفاصيل اكتب «خصوصية»» read as an order. 59 of 331 who answered typed it, many right
   // after «موافق», and a quarter of them never wrote again (campaign 2026-12-23).
   CONSENT_CHOICES,
@@ -148,14 +151,27 @@ export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = f
   return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body;
 }
 /** Of five customers who typed «وقف», four had just read «لإيقافها اكتب «وقف»» here: the ways out are named, not quoted as the thing to write. */
-export const PRIVACY_DETAILS = [
-  'سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.',
+const PRIVACY_REST = [
   '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات على سيرفرات خارجية عند مقدّمي خدمة زي Google.',
   '• بنبعت وظايف وتحديثات على واتساب، وتقدر توقفها في أي وقت بكلمة وقف.',
   '• الموافقة دي مش اشتراك مدفوع. الدفع باختيارك.',
   '• لو ما اشتركتش، بنمسح بياناتك بعد ٩٠ يوم من آخر رسالة.',
   '• لو طلبت في أي وقت نمسح بياناتك، بنوقف استخدامها فورًا ونمسحها خلال ٣٠ يوم، والنسخ الاحتياطية خلال ٣٠ يوم كمان.',
+];
+/** For whoever agreed before consent-v5, or asked us not to share: nothing of theirs goes to a company they did not apply to. */
+export const PRIVACY_DETAILS_JOBS_ONLY = ['سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.', ...PRIVACY_REST].join('\n');
+export const PRIVACY_DETAILS = [
+  'سند بيستخدم بياناتك عشان يدوّرلك على شغل ويرشّحك لشركات بتوظّف.',
+  '• الشركة اللي بتدوّر على حد زيك بنبعت لها اسمك ورقمك والـCV وخبرتك ومدينتك وموقفك من التجنيد والمرتب اللي طلبته. محادثتك مش بتتبعت.',
+  '• على موقع cveeez.net ممكن يظهر ملخص من غير اسمك ورقمك: مجالك وخبرتك ومحافظتك ومهاراتك.',
+  '• الترشيح مجاني ليك. الشركة هي اللي ممكن تدفع لنا.',
+  '• لو مش عايز ملفك يروح لشركات، قولّي في أي وقت ونكمّل البحث عادي.',
+  ...PRIVACY_REST,
+  '• اللي اتبعت لشركة قبل ما تطلب المسح بيفضل عندها، وتقدر تسألنا اتبعت لمين.',
+  `كل التفاصيل: ${PRIVACY_URL}`,
 ].join('\n');
+/** «ماتبعتوش ملفي لشركات»: the sharing ends and everything else goes on. */
+export const NO_SHARING = 'تمام ✅ ملفك مش هيتبعت لشركات من عندنا، وملخصك مش هيظهر على الموقع. البحث عن شغل ليك مكمّل عادي.';
 export const CONSENT_DETAILS = PRIVACY_DETAILS + '\n\nموافق نكمّل؟\n' + CONSENT_CHOICES;
 // Only used to recognize queued legacy notices without a reply index (consent-v2).
 export const CONSENT_NOTICE_V1 = 'قبل ما نبدأ، محتاج موافقتك على الآتي:\n• سند هيحلل الـ CV بتاعك بالذكاء الاصطناعي عشان يدورلك على وظايف. بياناتك بتتحلل وبتتخزن عند مزودين خدمة برّه مصر (زي Google)، للغرض ده بس.\n• هنبعتلك على واتساب وظايف وتحديثات. توقفها في أي وقت لو بعت «وقف».\n• مفيش أي فلوس هتتدفع غير لو وافقت بنفسك على باقة مدفوعة.\n• لو مااشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.\n• لو كتبت «امسح بياناتي» في أي وقت، هنوقف استخدامها فوراً ونمسحها خلال 30 يوم (والنسخ الاحتياطية بتتمسح بعدها بـ 30 يوم كمان).\nموافق؟ ابعت «موافق» أو 1. مش موافق؟ ابعت 2';

@@ -23,12 +23,13 @@ for (const version of ['consent-v5', 'consent-v5-file', 'consent-v5-details']) a
 assert.equal(sharesWithEmployers(undefined), false);
 assert.equal(talentRow('c1', doc(state({ consent: null }))), null);
 assert.equal(talentRow('c1', doc(state({ stoppedAtMs: NOW }))), null, '«وقف» takes them out');
+assert.equal(talentRow('c1', doc(state({ noSharingAtMs: NOW }))), null, '«ماتبعتوش ملفي لشركات»');
 assert.equal(talentRow('c1', doc(state({ erasureRequestedAtMs: NOW }))), null, '«امسح بياناتي» takes them out');
 assert.equal(talentRow('c1', doc(state(), { purge: { dueAtMs: NOW + DAY, reason: 'erasure' } })), null);
 assert.equal(talentRow('c1', doc(state({ synthetic: true }))), null);
 assert.equal(talentRow('c1', doc(state(), { gateway: undefined })), null, 'the staff simulator is not a candidate');
 assert.equal(talentRow('c1', undefined), null);
-assert(/^consent-v\d+$/.test(CONSENT_NOTICE_VERSION));
+assert(sharesWithEmployers(CONSENT_NOTICE_VERSION), 'a new notice that still names the companies must be added to SHARING_NOTICE_VERSIONS');
 
 // ── The public card names nobody ──
 const card = talentCard(row(), cardId('subject-1', 'secret'))!, text = JSON.stringify(card);
