@@ -19,6 +19,7 @@ import { availablePayments } from '@/lib/sanad/plans/payment';
 import { activePlans, subscriptionSummary } from '@/lib/sanad/plans/presentation';
 import { addToWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
 import { returningBuyerEligible } from '@/lib/sanad/plans/returning';
+import { customerTrack } from '@/lib/sanad/funnel/guided-state';
 import type { Subscription } from '@/lib/sanad/plans/types';
 import { isSanadTrack } from '@/lib/sanad/tracks';
 
@@ -78,7 +79,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
       test, plans, payments,
       plansReason: !config.valid ? 'plans_config_invalid' : !returningEligible ? 'returning_not_eligible' : null, seats, subscription: subscriptionSummary(sub),
-      profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
+      profileTrack: customerTrack(profile?.data()?.state), waitlisted: wait.data()?.status === 'waiting',
       activationNotice: sub?.activationNotice ?? null,
       pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)
         ? { activationId: pending.activationId, status: pending.status } : null });

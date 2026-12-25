@@ -64,7 +64,7 @@ async function main() {
   const hd = { db, now: () => clock, env, runtimeFresh: async () => runtime, hasActiveHuman: async () => false, alertHuman: async (a: Alert) => { alerts.push(a); }, assignGatewayConversation: async () => { throw new Error('nobody is assigned'); } } as never;
   const route = async (n: number, extra: object = {}) => { alerts = []; clock += 1000; return routeSanadHandoffs({ gatewayConversationId: id(n) }, { ...(hd as object), ...extra }); };
   const recheck = async (after: number) => { alerts = []; clock += after; return recheckWaitingPayments(hd); };
-  async function activated(n: number, amount: number, payment: FirebaseFirestore.DocumentReference) {
+  async function activated(n: number, amount: number, payment: FirebaseFirestore.DocumentReference, welcome: string = copy.ACTIVATED) {
     const [s, g, sold, paid] = [await sub(n), await chat(n), await sales(n), (await payment.get()).data()!];
     assert.deepEqual([s?.status, s?.planId, s?.test, s?.pendingActivationId], ['active', amount === 250 ? 'sanad_accounting_trial' : 'sanad_accounting_month', false, null]);
     assert.deepEqual([g.sanad.owner, g.sanad.handoff, g.escalated ?? false, g.ownerLocked, g.assignedModerator ?? null], ['sanad', null, false, undefined, null], 'back with Sanad and locked to nobody');
@@ -72,7 +72,7 @@ async function main() {
     assert.deepEqual([paid.isMatched, paid.matchedTaskId], [true, sold[0].sanad.activationId && `sanad_${sold[0].sanad.activationId}`]);
     const h = (await handoffs(n)).at(-1)!.data(); assert.deepEqual([h.status, h.route, h.lease, h.remindAtMs, h.recheckAtMs], ['routed', 'verified', null, undefined, undefined]);
     assert.deepEqual(alerts.map(a => [a.gatewayId, a.verified]), [[id(n), true]]); assert.match(alerts[0].finding!, new RegExp(`التحويل وصل \\(${amount} جنيه الساعة \\d\\d:\\d\\d\\)، وسند راجعه بنفسه وفعّل الاشتراك`, 'u'));
-    assert.ok((await settle(n)).some(text => text.startsWith(copy.ACTIVATED)), 'the welcome is on its way');
+    assert.ok((await settle(n)).some(text => text.startsWith(welcome)), 'the welcome is on its way');
   }
   const waits = async (n: number, finding: RegExp) => {
     assert.equal(alerts.length, 1); assert.equal(alerts[0].verified, undefined); assert.match(alerts[0].finding!, finding);
@@ -135,6 +135,10 @@ async function main() {
     // The copy the staff can open is written by the webhook; reading the receipt must not take its place.
     const second = await sms(250); clock += MIN; await inbound(11, '', true); const picture = (await db.collection('gateway_messages').where('conversationId', '==', id(11)).get()).docs.map(d => d.data()).find(m => m.type === 'image')!; assert.deepEqual([picture.sanadHandoffMedia, picture.sanadFileId], [true, undefined]);
     assert.deepEqual(await settle(11), []); await route(11); await activated(11, 250, second);
+    // (12) The guided chat asks for the money before the data is complete (#170): the field comes from the job they chose.
+    await customer(12); await conversation(12).update({ 'state.style': 'guided', 'state.profile': null, 'state.guided': { step: 'pay', at: 'name', greeted: true, started: true, routed: true, method: 1, cv: { jobs: [] },
+      chosen: { vacancyId: 'v1', track: 'accounting', roleId: 'acc_general', ad: {}, titleAr: 'محاسب', employerAr: null, placeAr: 'القاهرة' } } });
+    const early = await sms(250); receipt(); await inbound(12, '', true); await settle(12); await route(12); await activated(12, 250, early, 'وصل التحويل ✅ اشتراكك بدأ');
     console.log('✓ a proven transfer is activated once, and everything else goes to a person with what was found');
   } finally {
     // The passes of the other suites look at every waiting hand-off and every free payment.

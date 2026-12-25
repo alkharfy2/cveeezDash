@@ -1,6 +1,7 @@
 import { liveDeliveryEnabled, readSanadRuntimeFresh } from '../config';
 import { runFunnelTurn } from '../funnel/runner';
 import { conversationRef, type Conversation } from '../funnel/store';
+import { customerTrack } from '../funnel/guided-state';
 import type { JobSearch } from '../funnel/types';
 import { offerTerms, paymentMethodsFor, readSanadPlans } from '../plans/config';
 import { sanadLog } from '../redact';
@@ -61,6 +62,8 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
   if (!conv || conv.gateway?.conversationId !== item.id || conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
+  // «1» and «2» in the general reminder are the plans; in the guided chat they are the jobs on their screen.
+  if (conv.state.guided && !item.back && !item.answer && item.text === undefined) return 'skipped:guided';
   if (item.back) {
     if (s.owner !== 'human') return 'skipped:owner';
     if (g.optedOut || s.stopped || conv.state.payment?.screenshotAsked) return 'skipped:opted_out_or_paid';
@@ -82,7 +85,7 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
     return done.status === 'ok' ? done.replies.length ? 'answered' : 'skipped:silent' : `failed:${done.status}`;
   }
   // The prices and the number are written in the message: a changed one must never go out as the old one.
-  const plans = await readSanadPlans(db), track = item.field?.track ?? conv.state.profile?.track ?? null, terms = offerTerms(plans, track), text = item.text ?? OFFER_REMINDER;
+  const plans = await readSanadPlans(db), track = item.field?.track ?? customerTrack(conv.state), terms = offerTerms(plans, track), text = item.text ?? OFFER_REMINDER;
   if (!text.trim()) return 'skipped:empty';
   const said = [...text.matchAll(/(\d+) جنيه/gu)].map(m => Number(m[1])), prices = [terms?.trial.priceEgp, terms?.month?.priceEgp];
   if (!terms || said.some(price => !prices.includes(price)) || item.text === undefined && prices.some(price => !text.includes(`بـ${price} جنيه`))) return 'skipped:prices';

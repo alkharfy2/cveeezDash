@@ -26,6 +26,7 @@ import type { PostGender } from '../match/post-identity';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
 import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
+import type { ChatStyle, FoundJob, GuidedState, JobGuide, PastJob } from './guided-state';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
@@ -211,7 +212,9 @@ export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean;
   /** #165: not there either: the nearest governorates that have it. Always together with `elsewhere`. */
-  farther?: boolean };
+  farther?: boolean;
+  /** The ad itself, only for a guided list. */
+  found?: FoundJob };
 
 export type FunnelStage =
   | 'new'          // nothing handled yet
@@ -433,6 +436,10 @@ export interface FunnelState {
   heldInbound?: InboundMessage | null;
   /** Owner 5-أ (Dec 21): a provider outage while building a subscriber's CV, retried automatically (outage-retry.ts). */
   outageRetry?: { kind: 'master' | 'extraction'; attempt: number; dueAtMs: number; replacement?: boolean } | null;
+  /** #170: which conversation this customer gets, chosen once when the chat starts and kept through an erasure. Absent = the classic one. */
+  style?: ChatStyle;
+  /** Where a guided conversation stands. */
+  guided?: GuidedState | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────
@@ -480,6 +487,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
   'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered',
+  'job_chosen', 'guided_method', 'guided_answer', 'guided_ready', 'guided_nudged',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -599,7 +607,13 @@ export interface FunnelServices {
     returning: boolean },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
-  suggestJobs?(query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]>;
+  suggestJobs?(query: JobSearch, who?: SanadMatchProfile | null, guide?: JobGuide): Promise<JobSuggestion[]>;
+  /** The phone they write from, or null when WhatsApp hides it. */
+  customerPhone?(): Promise<string | null>;
+  /** Three plain lines about what such a job does, for the customer to confirm. Null: no model could write them. */
+  writeDuties?(job: PastJob, opts: { pool: BudgetPool }): Promise<string[] | null>;
+  /** How to apply for the job they chose, read from the ad again; null when it closed or shows no safe way. */
+  applyRoute?(vacancyId: string): Promise<{ url: string | null; email: string | null } | null>;
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
   readMasterDraft?(): Promise<MasterDraftOutcome>;
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;

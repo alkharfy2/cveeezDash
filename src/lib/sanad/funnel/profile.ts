@@ -145,6 +145,15 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
     lines.push(`العميل: ${noteSummary(state)}`);
     lines.push(`الوظايف: ${state.profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   }
+  const chat = state.guided, job = chat?.chosen;
+  if (chat && !state.profile) {
+    const { field: wants, place: where } = state.jobSearch ?? {};
+    const said = [chat.closed, wants && (wants.roleId ? ROLE_LABEL_AR[wants.roleId] : SANAD_TRACK_LABEL_AR[wants.track]), chat.years !== undefined && `خبرة ${chat.years ? formatYearsAr(chat.years) : 'مفيش'}`,
+      where?.governorate ? GOVERNORATE_LABEL_AR[where.governorate] : where?.metro ? METRO_LABEL_AR[where.metro] : null].filter(Boolean).join('، ');
+    if (said) lines.push(`العميل: ${said}`);
+  }
+  if (chat?.cv?.name) lines.push(`الاسم: ${chat.cv.name}`);
+  if (job) lines.push(`الوظيفة اللي اختارها: ${[job.titleAr, job.employerAr].filter(Boolean).join('، ')}`);
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
   if (state.payment?.method) lines.push(state.payment.either ? `اتبعتله رقم التحويل: ${METHOD_LABELS.vodafone_cash} أو ${METHOD_LABELS.instapay}`
     : `طريقة الدفع اللي اختارها: ${METHOD_LABELS[state.payment.method]}`);

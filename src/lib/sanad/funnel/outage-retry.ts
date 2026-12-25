@@ -23,17 +23,20 @@ export async function runOutageRetries(deps: FunnelTurnDeps, opts: { nowMs: numb
     const col = deps.db.collection('sanad_conversations');
     // Audit Dec 21: the same tick lapses STOP/erasure questions unanswered for 24 h (the engine clears them on any
     // input), so `confirming_control` cannot pause daily lists forever. Both are single-field range queries.
-    const [due, lapsed] = await Promise.all([
+    // The third is the guided chat's one reminder after the greeting and its daily look for a job they asked to hear about (#170).
+    const [due, lapsed, nudges] = await Promise.all([
       col.where('state.outageRetry.dueAtMs', '<=', opts.nowMs).orderBy('state.outageRetry.dueAtMs').limit(PAGE).get(),
       col.where('state.pendingControl.atMs', '<=', opts.nowMs - FUNNEL_LIMITS.controlConfirmTtlMs).orderBy('state.pendingControl.atMs').limit(PAGE).get(),
+      col.where('state.guided.nudge.dueAtMs', '<=', opts.nowMs).orderBy('state.guided.nudge.dueAtMs').limit(PAGE).get(),
     ]);
-    rows = [...new Map([...due.docs, ...lapsed.docs].map(d => [d.id, d])).values()];
+    rows = [...new Map([...due.docs, ...lapsed.docs, ...nudges.docs].map(d => [d.id, d])).values()];
   } catch (error) { sanadLog.error('funnel:outage-retry', 'query failed', safeErrorDetail(error)); return counts; }
   for (const row of rows) {
     if (Date.now() - started >= (opts.budgetMs ?? 8000)) break;
     const conv = row.data() as Conversation;
     const retry = conv.state?.outageRetry ?? (conv.state?.pendingControl
-      ? { kind: 'control', attempt: 0, dueAtMs: conv.state.pendingControl.atMs } : null);
+      ? { kind: 'control', attempt: 0, dueAtMs: conv.state.pendingControl.atMs }
+      : conv.state?.guided?.nudge ? { kind: `nudge_${conv.state.guided.nudge.kind}`, attempt: 0, dueAtMs: conv.state.guided.nudge.dueAtMs } : null);
     if (!retry || (conv.transport === 'gateway' && !conv.gateway)) continue;
     counts.attempted++;
     try {

@@ -1,0 +1,171 @@
+/** What a customer's short answer means, read by rules: nothing of it goes to a model before they agree. */
+import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
+import type { MilitaryStatus } from '../match/types';
+import type { Licence } from './ad-details';
+import type { AdQuestion } from './guided-copy';
+import type { GuidedJob } from './guided-state';
+import { outsideCurrentFields, searchChoices, yearsOfWork } from './job-search';
+import { menuChoice } from './grammar';
+import { customerPlace } from './customer-place';
+
+const loose = (text: string): string => normalizeDigits(normalizeLoose(text)).trim();
+const has = (value: string, words: string): boolean => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').test(value);
+export const isQuestion = (text: string): boolean => /[?؟]/u.test(text)
+  || has(loose(text).split(' ').slice(0, 2).join(' '), 'هو|هي|هل|ايه|كام|بكام|ليه|ازاي|امتي|فين|مين|يعني ايه|انتو|انتم')
+  || /(?:^| )(?:ايه|كام|بكام|ليه|ازاي|امتي)$/u.test(loose(text));
+
+const COUNT: Record<string, number> = { 'سنتين': 2, 'تلات': 3, 'تلاته': 3, 'ثلاث': 3, 'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'ست': 6, 'سته': 6, 'سبع': 7, 'سبعه': 7, 'تمان': 8, 'تمن': 8, 'تسع': 9, 'تسعه': 9, 'عشر': 10, 'عشره': 10 };
+/** `asked`: the message answers «خبرتك كام سنة؟», so a bare number is the answer. «3 سنين» in the list of three things is one too; «25 سنة» is an age. */
+export function saidYears(text: string, asked = false): number | null {
+  const value = loose(text);
+  if (has(value, '(?:من غير|بدون|بلا|مفيش|معنديش|ماعنديش|مليش|ماليش|لا يوجد|عديم) (?:اي )?(?:خبره|خبرات)|(?:اول|لاول) مره|اول شغل|مشتغلتش|ماشتغلتش|(?:لسه )?(?:متخرج|خريج|خريجه) (?:جديد|جديده|حديث|حديثه)|حديث(?:ه)? (?:ال)?تخرج')) return 0;
+  if (asked && /^(?:لا|لسه|لا لسه|صفر|0|مفيش|مفيش لسه|معنديش|ماعنديش|مبتدي|مبتديه|ولا سنه|لا يوجد|مليش|ماليش)$/u.test(value)) return 0;
+  const known = yearsOfWork(text);
+  if (known !== null) return known;
+  const n = /(?:^| )(\d{1,2}) ?(?:سنه|سنين|سنوات|عام|اعوام)(?= |$)/u.exec(value);
+  if (n) return +n[1] < 18 || asked && +n[1] <= 45 ? +n[1] : null;
+  const word = new RegExp(`(?:^| )(${Object.keys(COUNT).filter(key => key !== 'سنتين').join('|')}) (?:سنين|سنوات|سنه)(?= |$)`, 'u').exec(value);
+  if (word) return COUNT[word[1]];
+  if (has(value, 'سنتين')) return 2;
+  if (has(value, 'سنه ونص|سنه ونصف|سنه و نص')) return 1.5;
+  if (has(value, '(?:\\d{1,2} )?(?:شهور|شهر|شهرين|اشهر)') && (asked || has(value, '(?:\\d{1,2} (?:شهور|شهر|اشهر)|شهرين)'))) return 0;
+  if (!asked) return null;
+  if (has(value, 'سنه')) return 1;
+  const alone = /^(?:حوالي |تقريبا )?(\d{1,2})$/u.exec(value);
+  return alone && +alone[1] <= 45 ? +alone[1] : COUNT[value] ?? null;
+}
+
+/** The years as one item of the list they were asked for: «كاشير، سنة، القاهرة», or «سنة» alone. */
+export function listedYears(text: string): number | null {
+  for (const part of text.split(/[،,\n]+/u).map(loose)) {
+    if (/^(?:سنه|سنه واحده|مفيش|من غير|بدون)$/u.test(part)) return part.startsWith('سنه') ? 1 : 0;
+    const n = /^\d{1,2}$/u.test(part) ? +part : COUNT[part] ?? null;
+    if (n !== null && n < 18) return n;
+  }
+  return null;
+}
+
+/** «عندي 25 سنة», «سني 40», «27 سنة»; `asked`: «27» or the year of birth. */
+export function saidAge(text: string, asked = false, nowMs = 0): number | null {
+  const value = loose(text), fits = (n: number): number | null => n >= 14 && n <= 75 ? n : null;
+  const said = /(?:^| )(?:سني|عمري|السن|سن|العمر|عمر) (?:هو )?(\d{2})(?= |$)/u.exec(value)
+    ?? (has(value, 'خبره|خبرتي|بشتغل|شغال|شغاله') ? null : /(?:^| )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value));
+  if (said) return fits(+said[1]);
+  if (!asked) return null;
+  const born = /(?<!\d)(19[4-9]\d|20[01]\d)(?!\d)/u.exec(value);
+  if (born) return fits(new Date(nowMs).getUTCFullYear() - +born[1]);
+  const alone = /(?<!\d)(\d{2})(?!\d)/u.exec(value);
+  return alone ? fits(+alone[1]) : null;
+}
+
+export function saidLicence(text: string, asked = false): Licence | null {
+  const value = loose(text);
+  if (!asked && !has(value, '\\S{0,2}(?:رخصه|رخصتي|رخصه)')) return null;
+  if (has(value, '(?:درجه )?(?:اولي|اول|1)')) return 'first';
+  if (has(value, '(?:درجه )?(?:تانيه|ثانيه|تاني|2)')) return 'second';
+  if (has(value, '(?:درجه )?(?:تالته|ثالثه|تالت|3)|مهنيه|مهني')) return 'third';
+  return has(value, 'خاصه|خاص|ملاكي|عاديه') ? 'private' : null;
+}
+
+/** «عايز 6000», «مش أقل من 7000», «8 آلاف». */
+export function saidSalary(text: string, asked = false): number | null {
+  const value = loose(text.replace(/(\d)[,٬،](?=\d{3})/gu, '$1'));
+  if (!asked && !has(value, 'مرتب|راتب|مرتبه|بمرتب|براتب')) return null;
+  const full = /(?<!\d)(\d{4,5})(?!\d)/u.exec(value), thousands = /(?<!\d)(\d{1,2}) ?(?:الاف|الف|تلاف)(?= |$)/u.exec(value);
+  const n = full ? +full[1] : thousands ? +thousands[1] * 1000 : null;
+  return n !== null && n >= 2000 && n <= 90_000 ? n : null;
+}
+
+/** The customer's own name for work Sanad does not search: «تمريض في مستشفى». Null when it is lost inside a long sentence. */
+export function closedField(text: string): string | null {
+  const wish = /^\s*(?:و\s?)?(?:أنا|انا|بنت|شاب|بشتغل|شغال|شغالة|كنت|عايز|عايزة|عايزه|عاوز|عاوزة|عاوزه|محتاج|محتاجة|محتاجه|بدور على|بدوّر على|ادور على|على|شغل|وظيفة|وظيفه)\s+/u;
+  const strip = (part: string): string => { let one = part.replace(/[*_~`"«»]/gu, '').trim(); while (wish.test(one)) one = one.replace(wish, ''); return one; };
+  const parts = text.split(/[،,؛;.\n]+|\s(?:من غير|بدون|و?خبرة|و?خبره|بخبرة|بخبره|و\s?(?=عندي|معايا|ساكن|عايز|عاوز|محتاج))(?=\s)|\s(?=\p{Nd})/u).map(strip)
+    // «تمريض في القليوبية»: the place is told apart; «تمريض في مستشفى» is the work itself.
+    .map(one => { const [work, ...rest] = one.split(/\s(?:في|ف)\s/u); return rest.length && customerPlace(rest.join(' ')).place ? work.trim() : one; })
+    .map(one => { const words = one.split(/\s+/u); while (words.length > 1 && customerPlace(words.at(-1)!).place) words.pop(); return words.join(' '); });
+  const part = parts.find(one => one && outsideCurrentFields(one) && one.split(/\s+/u).length <= 4);
+  return part && !/[?؟\p{Nd}]/u.test(part) ? part : null;
+}
+
+export function saidMilitary(text: string): MilitaryStatus | null {
+  const value = loose(text);
+  if (has(value, 'بنت|انثي|انسه|ست|مش منطبق')) return 'not_applicable';
+  if (/موقت/u.test(value)) return 'temporary_exemption';
+  if (/(?:^| )(?:م?عفي|معاف\S?|اعف\S*|وحيد)/u.test(value)) return 'exempted';
+  if (/(?:^| )(?:م[وؤ]جل\S?|تاجيل|لسه طالب)/u.test(value)) return 'postponed';
+  return /(?:^| )(?:اديت\S*|اد[اي]ء?|خلصت\S*|خدمت|انهيت|مودي|قدوه حسنه)(?: |$)/u.test(value) ? 'completed' : null;
+}
+
+/** Nothing that could be an answer about themselves: a lone number or sign, «مش فاهمة», «مساعدة», «اه». */
+export const saysNothing = (text: string): boolean => !/\p{L}{2}/u.test(text)
+  || /^(?:(?:انا )?مش (?:عارف|فاهم|فاكر)\S*(?: حاجه)?|مساعده|ساعدني|ساعديني|رجوع|ارجع|الغاء|حاضر|ماشي|اوك|اوكي|ok|okay|yes|no|اه|ايوه|ايوا|نعم|تمام|طيب|طب|يلا|معرفش|مش واضح|ها|م{2,}|وبعدين|وضحلي|(?:ال)?خطوه (?:ال)?جايه|اي حاجه|فودافون كاش|انستاباي|instapay|فيزا|اشترك|هشترك|عايز\S? اشترك|subscribe|help|غيرت رايي|خليها بعدين|محدش (?:بي)?رد)$/iu.test(loose(text));
+/** «عايز اعدل السي في», «ضيف كورس» in the middle of the questions: the whole CV comes to them for review later. */
+export const wantsEdit = (text: string): boolean => /^(?:(?:ممكن|عايز\S?|عاوز\S?|محتاج\S?|من فضلك|لو سمحت\S?) )*(?:ا?ضيف\S*|تضيف\S*|زود\S*|شيل\S*|امسح|احذف|ا?عدل\S*|ا?غير|ا?صحح)(?: (?:ال|في|علي))*(?: \S+)? ?(?:ال)?(?:cv|سي في|سيفي|سيره|خبر\S*|كورس\S*|دوره|مهار\S*|شهاد\S*|اسم|رقم|تاريخ|بيانات|مسمي|لغه|تعليم|موهل|مشروع|حاجه|شغل)(?: |$)/u.test(loose(text));
+/** Three words of it that are never in a name: «مش عايز اكمل», «السلام عليكم», «عايز شغل كويس». */
+export const notAName = (text: string): boolean => saysNothing(text) || /[\d@/]/u.test(text) || has(loose(text), 'مش|انا|عايز|عايزه|عاوز|عاوزه|محتاج|ممكن|ايه|فين|كام|ليه|ازاي|امتي|شكرا|عليكم|لو|شغل|وظيفه|وظايف|الشغل|في|من|علي ايه|اكتب|رقم|دفع|فلوس|غالي|اشترك|خبره|سنه|كاش|cv|لينكدان|صباح|مساء|ابعت\\S*|هتبعت\\S*');
+export const namesStudy = (text: string): boolean => /دبلوم|بكالوريوس|ليسان|ثانو|اعداد|ابتدا|معهد|كليه|جامع|موهل|شهاد|ماجستير|دكتور|طالب|خريج|متخرج|تجاره|حقوق|اداب|هندس|صنايع|زراع|فني|تمريض|علوم|تربي|صيدل|سياح|حاسبات|محو|اميه|ازهر|مفيش|معنديش|معييش|معاييش|من غير|bachelor|diploma|(?:19|20)\d\d/iu.test(loose(text));
+export const namesTime = (text: string): boolean => /(?:19|20)\d\d|سنه|سنين|سنوات|سنتين|شهر|شهور|اشهر|يوم|ايام|اسبوع|اسابيع|لسه|حاليا|دلوقتي|لحد|زمان|فتره|موسم|صيف/u.test(loose(text)) || Object.keys(COUNT).includes(loose(text));
+
+/** «عايز وظايف تانية» is another list; «الوظيفة التانية» is the second one. */
+const otherJobs = (text: string): boolean => /(?:^|\s)(?:وظايف|وظائف|وظيف[ةه]|حاج[ةه]|شغل|شغلان[ةه])\s+(?:تاني[ةه]?|ثاني[ةه]?|غير)(?:\s|$)/u.test(text);
+const NTH = ['اولي|اول|الاولي|الاول|واحد', 'تانيه|تاني|التانيه|التاني|ثانيه|الثانيه|اتنين', 'تالته|تالت|التالته|التالت|ثالثه|الثالثه|تلاته'];
+/** Which of the listed jobs they mean. `digit`: only a number, which answers the list on their screen; two numbers are `many`. */
+export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: number; digit: boolean } | 'many' | null {
+  const value = loose(text), alone = menuChoice(text);
+  if (alone) return alone <= jobs.length ? { at: alone - 1, digit: true } : null;
+  if (value.split(' ').length > 10 || /[?؟]/u.test(text) || /(?:^| )(?:مش|غير|ولا|بلاش)(?: |$)/u.test(value) || has(value, '\\d{1,2} ?(?:سنه|سنين|شهور|الاف)|سنه|مره')) return null;
+  if (otherJobs(text) || has(value, 'درجه|رخصه|رخصتي')) return null;
+  const numbers = [...new Set([...value.matchAll(/(?<![\da-z])([1-9])(?![\da-z])/giu)].map(m => +m[1]))].filter(n => n <= jobs.length);
+  if (numbers.length > 1) return 'many';
+  if (numbers.length === 1) return { at: numbers[0] - 1, digit: false };
+  const nth = NTH.flatMap((words, i) => i < jobs.length && has(value, `(?:و|ال)?(?:${words})`) ? [i] : []);
+  if (nth.length > 1) return 'many';
+  if (nth.length === 1) return { at: nth[0], digit: false };
+  // «سيتي ستارز»: a word that only one of the ads has.
+  const names = jobs.map(job => new Set(loose(`${job.titleAr} ${job.employerAr ?? ''}`).split(' ').filter(word => word.length > 2 && !/^(?:شركه|مطلوب|موظف|وظيفه|عمال|عامل|شغل)$/u.test(word))));
+  const hits = names.flatMap((words, i) => value.split(' ').some(word => words.has(word) && names.every((other, j) => j === i || !other.has(word))) ? [i] : []);
+  return hits.length === 1 && value.split(' ').length <= 6 ? { at: hits[0], digit: false } : null;
+}
+
+export function adQuestion(text: string): AdQuestion | 'contact' | 'payer' | null {
+  const value = loose(text), short = value.split(' ').length;
+  if (short > 14 || !isQuestion(text) && short > 3) return null;
+  if (has(value, '(?:انا|احنا) (?:اللي )?(?:ه|ها)?(?:دفع|ادفع|ندفع)|(?:ه|ها)(?:دفع|ادفع) (?:انا|لمين)')) return 'payer';
+  if (/اتواصل|تواصل|اكلمهم|اتصل بيهم|(?:^| )(?:ا|ه|ها)?(?:قدم|تقديم) (?:ازاي|فين|عليها ازاي)|ازاي (?:اقدم|قدم)|لينك|رقمهم|رقم (?:ال)?(?:شركه|تليفون|اعلان)/u.test(value)) return 'contact';
+  if (has(value, '\\S{0,2}(?:مرتب|راتب|مرتبات|مرتبها|مرتبهم|قبض|القبض|يوميه)')) return 'salary';
+  if (has(value, '(?:ال)?(?:سن|عمر)')) return 'age';
+  if (has(value, '(?:ال)?(?:مواعيد|ميعاد الشغل|ساعات|شيفت|شيفتات|ورديه|ورديات|دوام)|كام ساعه')) return 'hours';
+  if (has(value, '(?:ال)?(?:موهل|مؤهل|موهلات|شهاده)')) return 'degree';
+  if (/اخر ميعاد|ميعاد (?:ال)?تقديم|اخر يوم/u.test(value)) return 'deadline';
+  return has(value, '(?:ال)?(?:عنوان|مكان|مكانها|مكانهم|عنوانها)|فين') && short <= 6 ? 'place' : null;
+}
+
+export const wantsNone = (text: string): boolean => {
+  const value = loose(text);
+  return value.split(' ').length <= 9 && !/[?؟]/u.test(text)
+    && (otherJobs(text) && !searchChoices(text).field || /(?:^| )ولا (?:وظيفه|واحده|واحد|حاجه|اي وظيفه)(?: |$)/u.test(value) || /^(?:لا |للاسف )*(?:مفيش|مافيش)(?: (?:حاجه|وظيفه|ولا واحده|وظايف))?(?: (?:مناسبه?|عاجباني|عجبتني|تناسبني))?(?: ليا)?$/u.test(value)
+      || /(?:^| )(?:مش|مو) (?:مناسب\S*|عاجبني|عاجباني|عاجبيني|عايز\S? (?:دول|دي|الوظايف دي))(?: |$)/u.test(value) || /(?:^| )(?:معجبتنيش|معجبنيش|ماعجبتنيش|مينفعوش|ماينفعوش|مينفعنيش|متنفعنيش)(?: |$)/u.test(value) || /^(?:عايز\S? |شوف |هات )?(?:وظايف|حاجه|غيرهم|غيرها|شغل) (?:تاني|تانيه|غيرهم|غيرها|غير دول|غير دي)$/u.test(value));
+};
+export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
+export const wantsWatch = (text: string): boolean => /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|عرفني|عرفيني|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
+export const wantsPlans = (text: string): boolean => /(?:^| )(?:باقات|باقه|الباقات|الباقه|مده اطول|فتره اطول|اكتر من اسبوع|مدد|المدد)(?: |$)/u.test(loose(text));
+export const writeItForMe = (text: string): boolean => /(?:^| )(?:اكتب\S{0,3} (?:انت|انتي|انتم|انتو)|انت (?:اللي )?(?:تكتب|اكتب)\S*|اكتبه|اكتبها|اكتبهم|مش عارف\S?|صعب\S?|معرفش)(?: |$)/u.test(loose(text));
+export const finished = (text: string): boolean => /^(?:انا )?(?:خلصت|خلاص|خلصت خلاص|خلاص كده|كده خلاص|كده تمام|تمام كده|بس كده|تم|خلصت كل حاجه|دي كل حاجه|ده كل حاجه)$/u.test(loose(text));
+/** The way they want to give their data, in words. */
+export function saidMethod(text: string): 1 | 2 | 3 | null {
+  const value = loose(text);
+  if (value.split(' ').length > 12) return null;
+  if (/سوال سوال|سوال ورا سوال|اسالني|اسئلني|واحد واحد|واحده واحده|خطوه خطوه/u.test(value)) return 1;
+  if (/مره واحده|كلهم مع بعض|كل (?:ال)?(?:اسئله|اسيله)/u.test(value)) return 2;
+  return /(?:^| )cv(?: |$)|ملف|سيره/u.test(value) && /قديم|عندي|معايا|جاهز|ابعت|هبعت|اللي بعت/u.test(value) ? 3 : null;
+}
+/** The lines of a description that they say they did not do. */
+export function struckLines(text: string, lines: readonly string[]): number[] {
+  const root = (word: string): string => word.replace(/^(?:ال|لل|وال|بال|و|ب|م|ما)(?=\S{3})/u, '').replace(/(?:ات|ين|ون|ها|هم|ه|ش)$/u, '');
+  const said = new Set(loose(text).split(' ').filter(word => word.length > 3).map(root)), number = menuChoice(text);
+  const score = lines.map(line => loose(line).split(' ').filter(word => word.length > 3).filter(word => said.has(root(word))).length), best = Math.max(0, ...score);
+  if (best === 0) return number && number > 1 && number <= lines.length ? [number - 1] : [];
+  return score.flatMap((n, i) => n === best ? [i] : []);
+}
+export const denies = (text: string): boolean => /(?:^| )(?:مش|لا|شيل\S*|غلط|من غير|بلاش|ماعدا|م\S{3,}ش|مكنتش|ماكنتش)(?: |$)/u.test(loose(text));

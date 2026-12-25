@@ -21,6 +21,8 @@ import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import { FUNNEL_LIMITS, type Avoid, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
 import { avoidsJob, isRemoteTitle, nearbyJobs } from './job-search';
+import { licenceFits, readJobAd, type JobAd } from './ad-details';
+import type { JobGuide } from './guided-state';
 import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
@@ -106,8 +108,14 @@ function funnelPool(db: Firestore, nowMs: number, includeSynthetic: boolean): Re
   return pool;
 }
 
-/** A local directory lookup, separate from the one-per-number CV preview and its contact. */
-export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]> {
+/** What the ad itself says against this customer. Something the ad does not say is no reason to hide it. */
+function adSuits(ad: JobAd, guide: JobGuide): boolean {
+  if (guide.age != null && (ad.ageMin !== undefined && guide.age < ad.ageMin || ad.ageMax !== undefined && guide.age > ad.ageMax)) return false;
+  return !(guide.licence && !licenceFits(guide.licence, ad)) && !(guide.minSalary && ad.salaryMax !== undefined && ad.salaryMax < guide.minSalary);
+}
+
+/** A local directory lookup, separate from the one-per-number CV preview and its contact. `guide`: the ad behind each job comes with it (#170). */
+export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null, guide?: JobGuide): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
   const [{ jobs }, holidays, policy] = await Promise.all([funnelPool(db, nowMs, includeSynthetic), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
   // After the card a search knows the person: what the free matches leave out (a junior post for 15 years of work, the other gender,
@@ -124,17 +132,29 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   const languages = [...new Set([...query.languages ?? [], ...(who?.skills ?? []).filter(skill => skill.startsWith('lang_'))])];
   if (languages.length) query = { ...query, languages };
   if (who?.gender) query = { ...query, gender: who.gender };
-  const junior = (job: SanadMatchJob) => Number((who?.years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));
+  const years = who?.years ?? guide?.years ?? null;
+  const junior = (job: SanadMatchJob) => Number((years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));
+  // Two years short of what the ad asks for is a no from the company; one year is worth trying, after the others.
+  const short = (job: SanadMatchJob) => guide && years !== null ? Math.max(0, (job.requirements?.minYears ?? 0) - years) : 0;
+  const open = (job: SanadMatchJob) => !guide || job.track !== null && !guide.exclude?.includes(job.vacancyId) && short(job) < 2;
   const search = async (wanted: JobSearch, anywhere = false): Promise<JobSuggestion[]> => {
     // A few spares: a job hidden by its safety evidence must not shorten the list or empty it.
-    const top = nearbyJobs(wanted, jobs, nowMs, holidays, anywhere).filter(suits).sort((a, b) => junior(a) - junior(b)).slice(0, FUNNEL_LIMITS.previewItems * 2);
-    const results = await Promise.all(top.map(async job => {
+    const batch = FUNNEL_LIMITS.previewItems * 2;
+    const top = nearbyJobs(wanted, jobs, nowMs, holidays, anywhere).filter(job => suits(job) && open(job)).sort((a, b) => junior(a) - junior(b) || short(a) - short(b)).slice(0, guide ? batch * 4 : batch);
+    const read = async (job: SanadMatchJob): Promise<JobSuggestion | null> => {
       const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
       if (!proof) return null;
       const item = listing(job, proof.employer, wanted.place.governorate, !!wanted.gender);
-      return containsContact(JSON.stringify(item)) ? null : item;
-    }));
-    return results.filter(item => item !== null).slice(0, FUNNEL_LIMITS.previewItems);
+      if (containsContact(JSON.stringify(item))) return null;
+      if (!guide) return item;
+      const ad = readJobAd(proof.text, job.validThroughMs);
+      return adSuits(ad, guide) ? { ...item, found: { vacancyId: job.vacancyId, track: job.track!, roleId: job.roleId, ad } } : null;
+    };
+    const results: JobSuggestion[] = [];
+    for (let i = 0; i < top.length && results.length < FUNNEL_LIMITS.previewItems; i += batch) {
+      results.push(...(await Promise.all(top.slice(i, i + batch).map(read))).filter(item => item !== null));
+    }
+    return results.slice(0, FUNNEL_LIMITS.previewItems);
   };
   const near = await search(query);
   // «مدير مبيعات» in Cairo found nothing while sales posts were open: the rest of the same field comes before «ملقيتش».
@@ -146,6 +166,12 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   if (cairo.length || query.any) return cairo.map(item => ({ ...item, elsewhere: true }));
   // #165: the garment and weaving factories are in other towns: people in Cairo were told «ملقيتش» while Sharqia had three.
   return (await search(query, true)).map(item => ({ ...item, elsewhere: true, farther: true }));
+}
+
+/** The way to apply for one job the customer chose and paid for, checked again now: an ad that closed since has none. */
+export async function jobRoute(db: Firestore, convId: string, vacancyId: string): Promise<{ url: string | null; email: string | null } | null> {
+  const proof = await previewEvidence(db, vacancyId, await allowSynthetic(db, convId));
+  return proof && (proof.url || proof.email) ? { url: proof.url, email: proof.email } : null;
 }
 
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */

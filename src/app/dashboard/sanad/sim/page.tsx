@@ -67,6 +67,8 @@ export default function SanadSimulatorPage() {
   const [draftLabel, setDraftLabel] = useState('');
   const [synthetic, setSynthetic] = useState(true);
   const [adLead, setAdLead] = useState(false);
+  /** The guided chat (#170) is what half of the new customers get; a conversation keeps the style it began with. */
+  const [guided, setGuided] = useState(true);
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [pending, setPending] = useState(false);
@@ -121,10 +123,10 @@ export default function SanadSimulatorPage() {
       let init: RequestInit;
       if (file && !fixture) {
         const form = new FormData(); form.set('label', label); form.set('file', file); form.set('caption', text);
-        form.set('inboundId', inboundId); form.set('synthetic', String(isSynthetic)); form.set('adLead', String(adLead && !state));
+        form.set('inboundId', inboundId); form.set('synthetic', String(isSynthetic)); form.set('adLead', String(adLead && !state)); form.set('style', guided ? 'guided' : 'classic');
         init = { method: 'POST', body: form };
       } else init = { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label, text: fixture ?? text, inboundId, synthetic: isSynthetic, adLead: adLead && !state }) };
+        body: JSON.stringify({ label, text: fixture ?? text, inboundId, synthetic: isSynthetic, adLead: adLead && !state, style: guided ? 'guided' : 'classic' }) };
       const response = await apiFetch('/api/sanad/sim', init);
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
@@ -189,6 +191,7 @@ export default function SanadSimulatorPage() {
           <label className="block text-sm">اسم المحادثة<input className={field} value={draftLabel} maxLength={40} disabled={pending} onChange={e => setDraftLabel(e.target.value)} /></label>
           <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={synthetic} disabled={pending || Boolean(state)} onChange={e => setSynthetic(e.target.checked)} />بيانات وهمية بس (CV تجريبي)</label>
           <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={adLead} disabled={pending || Boolean(state)} onChange={e => setAdLead(e.target.checked)} />جاي من إعلان (أول رسالة بس)</label>
+          <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={state ? state.style === 'guided' : guided} disabled={pending || Boolean(state)} onChange={e => setGuided(e.target.checked)} />الأسلوب الجديد (سؤال سؤال)</label>
           <Button type="submit" variant="outline" size="sm" disabled={pending || !draftLabel.trim()}>افتح المحادثة</Button>
         </form>
       </CardContent></Card>

@@ -19,8 +19,8 @@ export interface InventoryEntry { rule: InventoryRule; note: string; scrubbed?: 
 export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_qa_results: { rule: 'proof', note: 'QA measurements: archive cases contain salted task hashes, fixed codes/counts and timings only; correction diagnostics contain invented synthetic CV data. No customer content. Kept as operational proof, not customer-linked erasure data.' },
   // ── Customer content: erased ──────────────────────────────────────────────────────────────────────────
-  sanad_conversations: { rule: 'scrubbed', scrubbed: ['state.profile', 'state.master', 'state.cvSource', 'state.onboarding'],
-    note: 'Funnel state. Erasure clears profile/CV/master/onboarding at the request; retention resets the whole state and rotates the subject.' },
+  sanad_conversations: { rule: 'scrubbed', scrubbed: ['state.profile', 'state.master', 'state.cvSource', 'state.onboarding', 'state.guided'],
+    note: 'Funnel state. Erasure clears profile/CV/master/onboarding and the guided chat (name, age, address, past jobs as typed) at the request; retention resets the whole state and rotates the subject.' },
   sanad_cv_masters: { rule: 'erased', note: "The customer's master CV, including polished lines, their cited evidence and original wording, and translations." },
   sanad_tailored: { rule: 'erased', note: 'Tailored CV + email/kit text per application (subject-scoped).' },
   sanad_files: { rule: 'scrubbed', scrubbed: ['bytes'], note: 'Blob metadata; the private R2 object is deleted, the row stays as purge proof (status purged).' },

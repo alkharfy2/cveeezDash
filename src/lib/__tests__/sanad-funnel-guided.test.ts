@@ -1,0 +1,248 @@
+/**
+ * The guided conversation (#170): the texts the owner approved on 2026-12-25, played from the first message to the approved CV,
+ * and what happens when the customer leaves the path. Invented people, jobs and accounts only.
+ */
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { chat, job, METHODS, TERMS, type ChatConfig } from './sanad-guided-chat';
+import { cairoAt } from '../sanad/alloc/config';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { chatStyle } from '../sanad/funnel/store';
+import * as copy from '../sanad/funnel/copy';
+import * as say from '../sanad/funnel/guided-copy';
+import * as hear from '../sanad/funnel/guided-hear';
+import { cvTextAr } from '../sanad/funnel/guided';
+
+const has = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(text.includes(part), `«${part}» in:\n${text}`); };
+const lacks = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(!text.includes(part), `no «${part}» in:\n${text}`); };
+const HELLO = 'مساء الخير 👋\nأنا سند، مساعد ذكاء اصطناعي من CVeeez. بدوّرلك على شغل في مصر، وهبعتلك دلوقتي لحد 3 وظايف مجانًا.';
+/** To the offer, a woman who said so. */
+async function toOffer(config: ChatConfig = {}, first = 'انا بنت عايزة شغل نظافة، من غير خبرة، القاهرة') {
+  const c = chat(config);
+  await c.say(first); await c.say('1'); const offer = await c.say('1');
+  return { c, offer };
+}
+async function toQuestions(config: ChatConfig = {}) { const { c } = await toOffer(config); await c.say('نبدأ'); return { c, first: await c.say('1') }; }
+
+async function approvedTexts() {
+  const c = chat();
+  assert.equal(await c.say('السلام عليكم'), `${HELLO}\n\nاكتبلي 3 حاجات في رسالة واحدة:\n• بتشتغل إيه؟\n• خبرتك كام سنة؟\n• ساكن في أنهي محافظة؟\n\nمثال: خدمة عملاء، 3 سنين، القاهرة`);
+  has(await chat({}, cairoAt('2026-12-27', '09:00')).say('السلام عليكم'), 'صباح الخير 👋');
+  const w = chat({ jobs: [[job(1, {}, { deadlineMs: cairoAt('2027-01-31', '12:00') }), job(2, {}, { ageAr: 'لحد 27 سنة' }), job(3, {}, { hoursAr: 'من 8:30 الصبح لـ5:30 العصر' })]] });
+  assert.equal(await w.say('انا بنت وعايزة شغل تمريض في مستشفى من غير خبرة في القليوبية'), `${HELLO}\n\nفهمت: تمريض في مستشفى، من غير خبرة، في القليوبية.\n`
+    + 'للأسف «تمريض في مستشفى» لسه مش عندي. تقدري تختاري واحدة من دول:\n\n'
+    + '*الاختيار الأول : 1️⃣* تسجّلي مجانًا في شبكة مواهب CVeeez، ولو ملفك عجب شركة تطلب تتواصل معاكي\n'
+    + '*الاختيار التاني : 2️⃣* نعملك سيرة ذاتية (CV) احترافية، وتقدّمي بيها بنفسك\n'
+    + '*الاختيار التالت : 3️⃣* نعملك حساب LinkedIn احترافي\n'
+    + '*الاختيار الرابع : 4️⃣* أدوّرلك على شغل في مجال تاني، زي النظافة أو الكاشير أو الاستقبال\n\nاكتبي رقم الاختيار.');
+  await w.say('4');
+  assert.equal(await w.say('نظافة في القاهرة'), 'تمام. هدوّرلك بالبيانات دي:\nالشغل: عامل نظافة\nالمكان: القاهرة\nالخبرة: من غير خبرة\n\nلو صح، اكتبي 1. لو فيها غلط، اكتبي الصح.');
+  const jobs = await w.say('1');
+  assert.equal(jobs, 'دي أقرب 3 وظايف ليكي:\n\n*الوظيفة الأولى : 1️⃣ عمال نظافة، سيتي مول*\nالمكان: القاهرة\nالمرتب: 7000 جنيه\nالمؤهل: متوسط\nآخر ميعاد للتقديم: 31 يناير\n\n'
+    + '*الوظيفة التانية : 2️⃣ عامل نظافة مكاتب، شركة النور*\nالمكان: القاهرة\nالمرتب: مش مكتوب في الإعلان\nالسن: لحد 27 سنة\n\n'
+    + '*الوظيفة التالتة : 3️⃣ مشرف نظافة*\nالمكان: القاهرة\nالمرتب: مش مكتوب في الإعلان\nالمواعيد: من 8:30 الصبح لـ5:30 العصر\n\n'
+    + 'لو في وظيفة مناسبة ليكي، اكتبي رقمها.\nلو مفيش، اكتبي «ولا وظيفة».');
+  assert.equal(await w.say('1'), 'اختيارك: عمال نظافة، سيتي مول، بـ7000 جنيه.\n\nعشان تقدّمي عليها، بعملك ملف في سند لمدة أسبوع بـ250 جنيه. هتاخدي فيه:\n'
+    + '• CV احترافي من مؤهلك وخبرتك، وتراجعيه بنفسك\n• وظايف جديدة توصلك هنا 5 أيام في الأسبوع\n• CV مخصوص لكل وظيفة تختاريها، ومعاه طريقة التقديم\n\n'
+    + 'لو وصلك أقل من 7 وظايف، بنزوّدلك أسبوع مجانًا.\nالـ250 بتدفعيها مرة واحدة لـCVeeez مقابل الـCV والبحث. قرار التعيين عند الشركة.\n\n'
+    + 'عايزة تبدئي؟ اكتبي «نبدأ».\nعايزة مدة أطول؟ اكتبي «باقات».');
+  assert.equal(await w.say('نبدأ'), 'تمام. محتاج بياناتك عشان أكتب الـCV. هقراها بالذكاء الاصطناعي، وبتتخزّن على سيرفرات خارجية، وبنمسحها لو طلبتي.\n\nلو موافقة، اختاري الطريقة:\n'
+    + '*الطريقة الأولى : 1️⃣* أسألك سؤال سؤال\n*الطريقة التانية : 2️⃣* أبعتلك كل الأسئلة مرة واحدة\n*الطريقة التالتة : 3️⃣* تبعتيلي CV قديم');
+  assert.equal(w.state.consent, null, 'nothing is agreed before the number');
+  const answers: [string, string][] = [['1', 'السؤال الأول: اسمك الثلاثي إيه؟'], ['منى علي حسن', 'السؤال التاني: سنّك كام؟'], ['26', 'السؤال التالت: ساكنة فين؟ اكتبي المنطقة والمحافظة.'],
+    ['شبرا، القاهرة', 'السؤال الرابع: آخر شهادة معاكي إيه، وسنة كام؟\nمثال: دبلوم تجارة، 2019.'],
+    ['دبلوم تجارة 2019', 'السؤال الخامس: اشتغلتي أو اتدرّبتي فين قبل كده، وكنتي شغالة إيه؟\nمثال: كاشير في سوبر ماركت.\nلو دي أول مرة، اكتبي «أول مرة».'],
+    ['متدربة تمريض، مستشفى خاص في قليوب', 'قعدتي هناك قد إيه؟ مثال: شهرين، أو سنة ونص.'], ['شهر', 'كنتي بتعملي إيه هناك في اليوم العادي؟\nلو صعب تكتبيه، اكتبي «اكتبه إنت».'],
+    ['اكتبه إنت', 'كتبتلك الوصف ده:\n*متدربة تمريض، مستشفى خاص في قليوب، شهر*\n• استقبال العملاء\n• ترتيب الأوراق\n• الرد على التليفون\n\nلو كله حصل، اكتبي 1. لو في حاجة معملتيهاش، اكتبيها وأشيلها.'],
+    ['مردتش على التليفون', 'تمام، شلتها.\nاشتغلتي في مكان تاني؟ اكتبي اسمه وكنتي شغالة إيه، أو اكتبي «لأ».'],
+    ['لأ', 'السؤال الأخير: نكتب في الـCV رقم الواتساب ده، ولا رقم تاني؟\nلو ده، اكتبي 1. لو رقم تاني، اكتبيه.'],
+    ['1', 'بياناتك كملت ✅ فاضل الدفع.\nالمبلغ: 250 جنيه\nالطريقة: فودافون كاش أو إنستاباي\nالرقم: 01000000000\nالاسم اللي هيظهرلك: Test Name\n\nبعد التحويل، ابعتي صورة الإيصال هنا.']];
+  for (const [said, next] of answers) assert.equal(await w.say(said), next, `after «${said}»`);
+  const consent = w.state.consent!;
+  assert.ok(consent, 'the number of a way is the consent');
+  const source = w.state.cvSource!.map(part => part.text).join('\n');
+  has(source, 'الاسم: منى علي حسن', 'السن: 26 سنة', 'السكن: شبرا، القاهرة', 'الموبايل: 01000000001', 'المؤهل: دبلوم تجارة 2019', '1. متدربة تمريض، مستشفى خاص في قليوب', 'المدة: شهر', '- استقبال العملاء');
+  lacks(source, 'التليفون');
+  await w.send('image');
+  assert.equal(await w.activate(), 'وصل التحويل ✅ اشتراكك بدأ يا منى.\n\n• هبعتلك الـCV تراجعيه\n• بعد موافقتك عليه، أبعتلك طريقة التقديم على عمال نظافة، سيتي مول\n• أول قايمة وظايف هتوصلك بكرة الساعة 10 الصبح 📋');
+  assert.equal(w.state.stage, 'cv_review');
+  has(await w.tick(), '[CV.pdf]');
+  const after = await w.say('1');
+  has(after, 'طريقة التقديم على عمال نظافة، سيتي مول:', 'https://example.test/apply');
+  lacks(await w.say('شكرا'), 'example.test');
+  assert.equal(w.calls.filter(call => call.name === 'writeDuties').length, 1);
+  console.log('✓ the approved texts, word for word, from the greeting to the way to apply');
+}
+
+async function beforeTheJobs() {
+  const c = chat();
+  has(await c.say('كاشير'), HELLO, 'فهمت: كاشير.', 'فاضل سؤالين:', 'خبرتك كام سنة؟', 'ساكن في أنهي محافظة؟');
+  has(await c.say('سنة، الجيزة'), 'الشغل: كاشير', 'المكان: الجيزة', 'الخبرة: سنة');
+  has(await c.say('لا المكان المنيا'), 'دي أقرب 3 وظايف ليك:');
+  const [, query, , guide] = [null, ...c.calls.find(call => call.name === 'suggestJobs')!.args] as [null, { place: { governorate: string } }, unknown, { years: number }];
+  assert.equal(query.place.governorate, 'minya'); assert.equal(guide.years, 1);
+  const two = chat(); await two.say('السلام عليكم');
+  has(await two.say('كاشير\n3 سنين\nالقاهرة'), 'الخبرة: 3 سنين');
+  has(await chat().say('سواق خبرة 10 سنين اسكندرية'), 'رخصتك خاصة ولا مهنية؟ ولو مهنية، درجة كام؟');
+  const driver = chat(); await driver.say('سواق خبرة 10 سنين اسكندرية');
+  has(await driver.say('مهنية درجة تالتة'), 'الشغل: سائق', 'الرخصة: مهنية درجة تالتة'); await driver.say('1');
+  assert.equal((driver.calls.at(-1)!.args[2] as { licence: string }).licence, 'third');
+  const lost = chat(); await lost.say('السلام عليكم'); has(await lost.say('بببب'), 'معلش، مفهمتش الشغلانة');
+  has(await lost.say('كاشير القاهرة سنتين'), 'تمام. هدوّرلك بالبيانات دي:');
+  has(await lost.say('غلط'), 'إيه اللي غلط؟'); has(await lost.say('امن'), 'دي أقرب 3 وظايف ليك:');
+  // A question, the price or a person first: answered, with our own question under it, and the customer counted once.
+  for (const [said, part] of [['بكام', 'أسبوع بـ250 جنيه، أو شهر بـ900 جنيه.'], ['انتو نصابين؟', 'حقك تسأل'], ['عايز اكلم حد', 'وصّلت للفريق'], ['السلام عليكم', 'مساء الخير'], ['كاشير', 'فهمت: كاشير']] as const) {
+    const one = chat(); has(await one.say(said), part, HELLO, 'خبرتك كام سنة؟');
+    has(await one.say('كاشير القاهرة سنتين'), 'تمام. هدوّرلك بالبيانات دي:');
+    assert.equal(one.events.filter(name => name === 'started').length, 1, `«${said}» counts one customer`);
+  }
+  for (const [n, part] of [['1', 'التسجيل مجاني'], ['2', 'سيرة ذاتية (CV)'], ['3', 'حساب LinkedIn']] as const) {
+    const one = chat(); await one.say('عايز شغل تمريض'); has(await one.say(n), part);
+    if (n !== '1') assert.equal(one.state.owner, 'human');
+  }
+  const order = chat(); assert.equal(await order.say('عايز اعمل حساب لينكدان'), 'تمام، طلبك حساب LinkedIn. بعتّ طلبك للفريق، وهيكلمك هنا بالسعر والتفاصيل.');
+  console.log('✓ before the jobs: missing facts, corrections, a licence, closed work and first messages that are questions');
+}
+
+async function theJobs() {
+  const c = chat(); await c.say('كاشير القاهرة سنتين');
+  // «1» typed before the list arrived answers the message before it.
+  await c.sayUndelivered('1'); assert.equal(await c.say('1'), ''); has(await c.say('1'), 'اختيارك:');
+  const d = chat(); await d.say('كاشير القاهرة سنتين'); await d.say('1');
+  has(await d.say('السن لحد كام؟'), 'مش مكتوب في الإعلان', 'لو في وظيفة مناسبة ليك'); has(await d.say('أتواصل مع الإعلانات دي إزاي؟'), 'التقديم بيكون من لينك أو رقم في الإعلان نفسه.');
+  lacks(await d.say('هو أنا اللي هدفع؟'), 'الشركة بتدفع'); has(await d.say('ولا وظيفة'), 'إيه اللي مش مناسب؟'); has(await d.say('2'), 'عايز المرتب يبدأ من كام؟');
+  has(await d.say('8000'), 'دي أقرب');
+  const guide = d.calls.at(-1)!.args[2] as { minSalary: number; exclude: string[] };
+  assert.equal(guide.minSalary, 8000); assert.deepEqual(guide.exclude, ['v1', 'v2', 'v3'], 'the jobs they turned down stay away');
+  has(await d.say('شركة النور'), 'اختيارك: عامل نظافة مكاتب، شركة النور.');
+  has(await d.say('3'), 'اختيارك: مشرف نظافة.');
+  const far = chat({ jobs: [[job(1, { elsewhere: true } as never)], [job(2)]] }); await far.say('خياطة، سنتين، القاهرة');
+  has(await far.say('1'), 'مفيش دلوقتي إعلان', 'في القاهرة. أقرب وظيفة ليك في مكان تاني:', 'لو مناسبة ليك، اكتب 1.\nلو بعيدة، اكتب «بعيد».');
+  has(await far.say('بعيد'), 'أنهي محافظة؟'); has(await far.say('الشرقية'), 'دي أقرب وظيفة ليك:', 'لو مش مناسبة، اكتب «لا».');
+  // No job, no price; one look a day until one fits.
+  const none = chat({ jobs: [[], [], [job(1)]] }); await none.say('كاشير، سنتين، اسوان');
+  const nothing = await none.say('1'); has(nothing, 'مفيش دلوقتي إعلان كاشير في أسوان، فمش هطلب من حضرتك اشتراك.', '«بلّغني»'); lacks(nothing, '250');
+  has(await none.say('بلغني'), 'هدوّر كل يوم لمدة أسبوعين');
+  none.wait(17.5 * 3_600_000); assert.equal(await none.tick(), ''); none.wait(24 * 3_600_000); has(await none.tick(), 'لقيت اللي طلبت أبلّغك بيه', 'عمال نظافة، سيتي مول');
+  none.wait(24 * 3_600_000); assert.equal(await none.tick(), '', 'told once'); has(await none.say('1'), 'اختيارك:');
+  const down = chat({ jobs: [null] }); await down.say('كاشير، سنتين، اسوان'); has(await down.say('1'), 'مش قادر أفتح الوظايف دلوقتي'); has(await down.say('1'), 'دي أقرب');
+  // Whoever stopped after the greeting hears from us once, the next day.
+  const quiet = chat(); await quiet.say('السلام عليكم'); assert.equal(await quiet.tick(), ''); quiet.wait(17.5 * 3_600_000);
+  assert.equal(await quiet.tick(), 'لسه بتدوّر على شغل؟ اكتبلي شغلك ومحافظتك بس.\nمثال: كاشير، الجيزة'); quiet.wait(86_400_000); assert.equal(await quiet.tick(), '');
+  console.log('✓ the jobs: early numbers, questions about the ad, nothing suitable, far, none, the daily look and the one reminder');
+}
+
+async function theOffer() {
+  const { c, offer } = await toOffer(); lacks(offer, 'ذكاء');
+  has(await c.say('هو أنا اللي هدفع؟'), 'أيوه، إنتي اللي بتدفعي لـCVeeez 250 جنيه', '«نبدأ»'); has(await c.say('السعر كام'), 'أسبوع بـ250 جنيه، أو شهر بـ900 جنيه.');
+  has(await c.say('مش عايزة'), 'يهمّني أعرف'); has(await c.say('1'), 'أسبوع بـ250 جنيه', '«نبدأ»');
+  has(await c.say('باقات'), '*المدة التانية : 2️⃣* شهر بـ900 جنيه'); has(await c.say('2'), 'اختيارك: شهر بـ900 جنيه.', 'لو موافقة، اختاري الطريقة:');
+  has(await c.say('مش موافقة'), 'مش هسجّل أي بيانات'); assert.equal(c.state.stage, 'refused'); assert.equal(c.state.consent, null);
+  has(await c.say('موافقة'), 'اختاري الطريقة'); has(await c.say('2'), '1. اسمك الثلاثي', '«خلصت»');
+  has(await c.say('منى علي حسن 26 سنة شبرا دبلوم تجارة'), 'وصلني'); has(await c.say('اشتغلت كاشير سنة في سوبر ماركت'), 'وصلني'); has(await c.say('خلصت'), 'المبلغ: 900 جنيه');
+  has(c.state.cvSource![0].text!, 'كلام العميل عن نفسه:', 'كاشير سنة في سوبر ماركت'); lacks(c.state.cvSource![0].text!, 'لسه مشتغلش');
+  const early = (await toOffer()).c; await early.say('نبدأ'); await early.sayUndelivered('خصوصية');
+  const { c: pay } = await toOffer(); has(await pay.say('ادفع ازاي'), 'المبلغ: 250 جنيه'); lacks(pay.state.guided?.ready ? 'ready' : '', 'ready');
+  await pay.send('image'); has(await pay.activate(), 'فاضل بياناتك عشان أكتب الـCV.', 'اختاري الطريقة');
+  has(await pay.say('1'), 'السؤال الأول'); for (const said of ['منى علي حسن', '26', 'شبرا', 'دبلوم 2019', 'أول مرة']) await pay.say(said);
+  has(await pay.say('1'), 'بياناتك كملت ✅ بكتب الـCV دلوقتي'); assert.equal(pay.state.stage, 'cv_review'); has(await pay.tick(), '[CV.pdf]');
+  has(pay.state.cvSource![0].text!, 'لسه مشتغلش قبل كده');
+  const off = await toOffer({ terms: null }); assert.equal(off.c.state.owner, 'human', 'no price, no offer: the team');
+  console.log('✓ the offer: who pays, the price, a longer period, a refusal, everything at once and the money before the data');
+}
+
+async function theQuestions() {
+  const { c, first } = await toQuestions(); has(first, 'السؤال الأول');
+  has(await c.say('منى'), 'محتاج الاسم زي البطاقة'); has(await c.say('منى علي حسن'), 'السؤال التاني');
+  has(await c.say('كتير'), 'اكتبي سنّك بالأرقام'); has(await c.say('مواليد 2000'), 'السؤال التالت'); assert.equal(c.state.guided!.cv!.age, 26);
+  has(await c.say('بكام الاشتراك؟'), '250'); assert.equal(c.state.guided!.ask, 'home', 'a question of theirs is no address');
+  has(await c.say('طوخ، القليوبية'), 'السؤال الرابع'); has(await c.say('معهد فني\n2021'), 'السؤال الخامس'); assert.equal(c.state.guided!.cv!.education, 'معهد فني، 2021');
+  await c.say('كاشير في سوبر ماركت'); await c.say('سنة ونص'); has(await c.say('بحاسب الزباين، وبرتب الرفوف'), 'اشتغلتي في مكان تاني؟');
+  await c.say('بياعة في محل هدوم'); await c.say('6 شهور'); await c.say('اكتبه انت'); has(await c.say('1'), 'اشتغلتي في مكان تاني؟'); has(await c.say('لا'), 'السؤال الأخير');
+  has(await c.say('01000000009'), 'فاضل الدفع');
+  const text = c.state.cvSource![0].text!; has(text, '1. كاشير في سوبر ماركت\nالمدة: سنة ونص\n- بحاسب الزباين\n- وبرتب الرفوف\n2. بياعة في محل هدوم\nالمدة: 6 شهور\n- استقبال العملاء', '01000000009');
+  // What follows the answer in a second message is not the next answer.
+  const { c: fast } = await toQuestions(); await fast.sayUndelivered('منى علي حسن'); await fast.say('26'); await fast.sayUndelivered('شبرا'); assert.equal(await fast.say('شارع المدارس'), '');
+  assert.equal(fast.state.guided!.cv!.home, 'شبرا، شارع المدارس'); has(await fast.say('دبلوم تجارة 2019'), 'السؤال الخامس');
+  // A man is asked about the service, and an age said earlier is not asked again.
+  const m = chat(); await m.say('كاشير، سنتين، القاهرة، عندي 25 سنة'); await m.say('1'); await m.say('1'); await m.say('نبدأ'); await m.say('1');
+  has(await m.say('علي حسن محمد'), 'السؤال التاني: ساكن فين؟'); await m.say('شبرا'); await m.say('دبلوم'); has(await m.say('أول مرة'), 'موقفك من التجنيد'); has(await m.say('مش فاكر'), 'اكتب واحدة من دول');
+  has(await m.say('اديت الخدمة'), 'السؤال الأخير'); await m.say('ده'); has(m.state.cvSource![0].text!, 'الموقف من التجنيد: أدى الخدمة'); assert.equal(m.state.profile!.militaryStatus, 'completed');
+  // No model to write the lines, no lines invented.
+  const { c: bare } = await toQuestions({ duties: null }); for (const said of ['منى علي حسن', '26', 'شبرا', 'دبلوم', 'كاشير', 'سنة']) await bare.say(said); has(await bare.say('اكتبه إنت'), 'اشتغلتي في مكان تاني؟');
+  // A voice note is heard after the consent only, and an old CV that cannot be read turns into the questions.
+  const v = chat(); has(await v.send('voice'), 'مش بقدر أسمع التسجيلات'); assert.equal(v.calls.length, 0);
+  const { c: old } = await toOffer({ claim: 'used' }); has(await old.send('pdf'), 'وصلني الملف.'); has(await old.say('نبدأ'), 'أقرا الـCV اللي بعتيه'); has(await old.say('3'), 'مقدرتش أقرا الملف', 'السؤال الأول');
+  console.log('✓ the questions: second tries, side questions, two messages, several jobs, the service, no model, voice and an old CV');
+}
+
+/** What is no answer is never written down as one, and a person comes after the second time. */
+async function noAnswers() {
+  const steps = ['منى علي حسن', '26', 'شبرا، القاهرة', 'دبلوم تجارة 2019', 'كاشير في سوبر ماركت', 'سنة', 'بحاسب الزباين'], asks = ['name', 'age', 'home', 'education', 'job', 'lasted', 'duties'];
+  for (const [i, ask] of asks.entries()) {
+    const { c } = await toQuestions(); for (const said of steps.slice(0, i)) await c.say(said);
+    assert.equal(c.state.guided!.ask, ask); const saved = structuredClone(c.state);
+    for (const said of ['تسلمي', 'السلام عليكم', 'مش فاهمة', 'ازيك', '؟', '3', 'هتبعت امتى', 'مساعدة', 'تمام', 'اكتب ايه', '🙏', 'ايوه', 'مش عايزة اكمل', 'اعمل ايه', 'عايزة اعدل السي في', 'ضيف كورس']) {
+      if (ask === 'duties' && said === 'مش فاهمة') continue;
+      c.state = structuredClone(saved); const out = await c.say(said);
+      assert.equal(c.state.guided!.ask, ask, `«${said}» is no ${ask}: ${out}`); assert.deepEqual({ ...c.state.guided!.cv }, { ...saved.guided!.cv }, `«${said}» is not kept`); assert.ok(out);
+    }
+    if (ask === 'age') continue; // the one fact the CV can do without
+    c.state = structuredClone(saved); let out = ''; for (let n = 0; n < 8 && c.state.owner === 'sanad' && c.events.at(-1) !== 'handoff_requested'; n++) out = await c.say('🙏🙏 3');
+    assert.ok(c.state.guided!.ask === ask, `never forced past ${ask}: ${out}`);
+  }
+  const { c: far } = await toQuestions(); await far.say('منى علي حسن'); await far.say('26'); has(await far.say('عزبة التل'), 'مثال: شبرا، القاهرة'); has(await far.say('عزبة التل'), 'السؤال الرابع');
+  assert.equal(far.state.guided!.cv!.home, 'عزبة التل', 'a village nobody knows, said twice');
+  const { c: more } = await toQuestions(); for (const said of steps) await more.say(said); has(await more.say('اه'), 'اسم المكان التاني'); has(await more.say('محل هدوم'), 'قعدتي هناك'); assert.equal(more.state.guided!.cv!.jobs[1].work, 'محل هدوم');
+  for (const work of ['كاشير في سوبر ماركت', 'مندوب مبيعات', 'محصل في شركة الكهربا', 'شركة فودافون', 'خدمة عملاء في فودافون', 'مدخل بيانات', 'مدرسة خاصة', 'سكرتيرة في عيادة', 'مصنع ملابس', 'محل موبايلات', 'عند دكتور اسنان', 'مشغل خياطة', 'فرد امن', 'السلام مول', 'مطعم', 'تعديل صور في استوديو', 'حضانة']) {
+    const { c: one } = await toQuestions(); for (const said of steps.slice(0, 4)) await one.say(said); has(await one.say(work), 'قعدتي هناك قد إيه'); assert.equal(one.state.guided!.cv!.jobs[0].work, work);
+  }
+  for (const name of ['انا منى علي حسن', 'محمد عبد السلام', 'سلام محمد سلام', 'أمل نور الدين', 'Mona Ali Hassan']) { const { c: one } = await toQuestions(); has(await one.say(name), 'السؤال التاني'); }
+  for (const said of ['ok', 'تمام', 'اه كله حصل', '1', '👍']) { const { c: one } = await toQuestions(); for (const line of steps.slice(0, 6)) await one.say(line); await one.say('اكتبه إنت'); has(await one.say(said), 'اشتغلتي في مكان تاني؟'); assert.equal(one.state.guided!.cv!.jobs[0].duties!.length, 3, said); }
+  const three = [{ titleAr: 'كاشير', employerAr: 'مول النيل' }, { titleAr: 'كاشير', employerAr: 'سوق النور' }, { titleAr: 'بائع', employerAr: null }] as never;
+  for (const [said, at] of [['عايز وظايف تانية', null], ['عايز وظيفة تانية', null], ['الوظيفة التانية', 1], ['التانية', 1], ['معايا رخصة درجة اولى', null], ['3ayez a3adel el cv', null], ['رقم 2', 1], ['النيل', 0], ['٣', 2]] as const) {
+    const pick = hear.pickedJob(said, three); assert.equal(pick === null || pick === 'many' ? null : pick.at, at, said);
+  }
+  assert.ok(hear.wantsNone('عايزة وظايف تانية')); assert.ok(!hear.wantsNone('عايز شغل تاني في الأمن'));
+  const { c: thanks } = await toOffer(); has(await thanks.say('محدش رد'), 'أنا معاكي دلوقتي');
+  const known = Object.values(copy).filter((text): text is string => typeof text === 'string').join('\n') + copy.howItWorksAr(TERMS as never) + copy.staysLineAr('human_request', false, null) + copy.staysLineAr('unclassified', false, null) + copy.staysLineAr('price', false, null);
+  for (const [man] of say.FOR_WOMAN) assert.ok(known.includes(man), `«${man}» is still a text of ours`);
+  console.log('✓ a greeting, a question or «مش فاهمة» is never written down as an answer');
+}
+
+async function leaving() {
+  const { c } = await toQuestions(); await c.say('منى علي حسن');
+  has(await c.say('وقف'), 'مش هنبعتلك رسايل'); has(await c.say('كمّل'), 'السؤال التاني: سنّك كام؟'); has(await c.say('26'), 'السؤال التالت');
+  has(await c.say('عايزة اكلم حد'), 'وصّلت'); assert.equal(c.state.guided!.cv!.home, undefined, 'asking for a person is no address');
+  has(await c.say('امسحي بياناتي'), 'تأكيد قبل المسح'); has(await c.say('1'), 'تمام ✅ وقفنا'); assert.equal(c.state.guided ?? null, null); assert.equal(JSON.stringify(c.state).includes('منى'), false);
+  const { c: taken } = await toQuestions(); await taken.input({ kind: 'human_took_over', atMs: taken.now } as never); assert.equal(taken.state.owner, 'human');
+  assert.equal(await taken.say('منى علي حسن'), '', 'the staff member has the chat');
+  console.log('✓ stop, a person, erasure and a staff member in the middle of the questions');
+}
+
+async function classicStaysAndSmallRules() {
+  // Without a style nothing changes: the same first message gives the classic answer.
+  const services = chat().services, now = cairoAt('2026-12-27', '18:00');
+  const input = { kind: 'inbound', adLead: false, message: { id: 'x1', atMs: now, kind: 'text', text: 'كاشير، سنتين، القاهرة', file: null } } as never;
+  const classic = await step(initialFunnelState({ nowMs: now }), input, services); assert.equal(classic.state.guided ?? null, null); assert.equal(classic.state.style, undefined);
+  lacks(classic.replies.map(r => r.kind === 'text' ? r.text : '').join('\n'), 'مساء الخير 👋');
+  assert.deepEqual(initialFunnelState({ nowMs: now }), JSON.parse(JSON.stringify(initialFunnelState({ nowMs: now }))));
+  // The draw: the same customer always gets the same answer, and the share is the share.
+  const ids = Array.from({ length: 2000 }, (_, i) => `conv_${i}`), guided = ids.filter(id => chatStyle(id, 0.5) === 'guided').length;
+  assert.ok(guided > 900 && guided < 1100, `${guided} of 2000`); assert.equal(chatStyle('a', 0.5), chatStyle('a', 0.5));
+  assert.ok(ids.every(id => chatStyle(id, 1) === 'guided' && chatStyle(id, 0) === 'classic')); assert.equal(chatStyle('a', undefined), undefined, 'no share set: nobody is marked');
+  // The numbered reminder of the classic offer must never take a guided message for its own.
+  const one = { ...job(1).found!, titleAr: 'كاشير', employerAr: null, placeAr: null };
+  for (const f of [false, true]) for (const text of [say.offerAr(one, TERMS as never, f), say.plansAr(TERMS as never, f), say.priceAr(TERMS as never, f), say.methodAr(false, f), say.methodPromptAr(f), say.payAr(TERMS as never, 'trial', METHODS[0], false, f)!, say.jobsAr([one], null, f), say.whyAr(f), say.closedAr(null, [], f), say.confirmPromptAr(f)])
+    assert.equal(copy.isOfferQuestion(text), false, text);
+  assert.equal(hear.saidYears('سنتين'), 2); assert.equal(hear.saidYears('عندي 25 سنة'), null); assert.equal(hear.saidAge('عندي 25 سنة'), 25); assert.equal(hear.listedYears('كاشير، سنة، القاهرة'), 1); assert.equal(hear.listedYears('كاشير، 25، القاهرة'), null);
+  for (const [said, field] of [['عايزة شغل تمريض من غير خبرة في القليوبية', 'تمريض'], ['مدرسة رياض اطفال، سنتين، طنطا', 'مدرسة رياض اطفال'], ['حلاق ٣ سنين اسكندرية', 'حلاق']] as const) assert.equal(hear.closedField(said), field);
+  assert.equal(say.firstNameAr('عبد الرحمن علي'), 'عبد الرحمن'); has(cvTextAr({ jobs: [] }, 'كاشير'), 'لسه مشتغلش');
+  console.log('✓ the classic conversation, the draw, the reminder guard and the short answers');
+}
+
+(async () => {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, classicStaysAndSmallRules]) {
+    try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
+  }
+})();

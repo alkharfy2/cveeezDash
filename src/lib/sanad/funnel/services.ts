@@ -11,7 +11,8 @@ import { readFileForSubject } from '../storage/files';
 import { applyCvCorrection, extractCvFacts } from './extract';
 import * as claims from './preview-claim';
 import * as forwards from './forwards';
-import { buildFreePreview, shownJobs, suggestJobs, type PreviewDeps } from './preview';
+import { buildFreePreview, jobRoute, shownJobs, suggestJobs, type PreviewDeps } from './preview';
+import { writeDuties } from './duties';
 import { answerCustomer } from './sales-answer';
 import { matchPayment, readReceipt, unclaimedPayments } from '../plans/receipt';
 import { activePlans } from '../plans/presentation';
@@ -71,6 +72,12 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     ? ctx.llm.providersFor(pool) : getSanadLlmProviders(env, budgetFor(pool, limits));
   const transcribersFor = (pool: BudgetPool, limits?: FreePreviewLimits) => ctx.llm
     ? ctx.llm.transcribersFor(pool) : getSanadTranscribers(env, budgetFor(pool, limits));
+  /** The number behind the chat. WhatsApp may hide it, and the simulator has none. */
+  const customerPhone = async (): Promise<string | null> => {
+    const chat = ctx.transport === 'gateway' ? (await db.doc(`sanad_conversations/${convId}`).get()).data()?.gateway?.conversationId : null;
+    const phone = chat ? (await db.doc(`gateway_conversations/${chat}`).get()).data()?.clientPhone : null;
+    return typeof phone === 'string' && phone ? phone : null;
+  };
   const readFile = async (id: string) => (await readFileForSubject({ db, store: blobStore }, id, subjectId))?.bytes ?? null;
   const apiKeys = jsearchKeys(env);
   const search = ctx.search === null ? undefined : ctx.search ?? (apiKeys.length ? {
@@ -159,7 +166,12 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     extractCv: async (parts, { pool, dataClass }) => extractCvFacts({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, parts, { dataClass }),
     applyCorrection: async (profile, correction, { pool, dataClass }) =>
       applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, profile, correction, { dataClass }),
-    suggestJobs: (query, who) => suggestJobs(db, convId, nowMs, query, who),
+    suggestJobs: (query, who, guide) => suggestJobs(db, convId, nowMs, query, who, guide),
+    applyRoute: vacancyId => jobRoute(db, convId, vacancyId),
+    customerPhone,
+    async writeDuties(job, { pool }) {
+      return writeDuties({ providers: providersFor(pool, await freeLimits(pool)), env }, job);
+    },
     async answerQuestion({ question, step, customer, vacancyIds, track, returning, history }, { pool, dataClass }) {
       const [config, jobs] = await Promise.all([readPlans(), shownJobs(db, convId, vacancyIds)]);
       const offer = returning ? null : offerTerms(config, track), renewal = /تجديد|عميل سابق/u;
@@ -189,9 +201,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     readReceipt: (file, kind) => readReceipt({ providers: providersFor('paid'), readFile, env, nowMs }, file, kind),
     async transferSeen(track, subscribedBefore, sinceMs) {
       if (ctx.transport !== 'gateway' || !track) return false;
-      const chat = (await db.doc(`sanad_conversations/${convId}`).get()).data()?.gateway?.conversationId;
-      const phone = chat ? (await db.doc(`gateway_conversations/${chat}`).get()).data()?.clientPhone : null;
-      if (typeof phone !== 'string' || !phone) return false;
+      const phone = await customerPhone();
+      if (!phone) return false;
       const prices = new Set(activePlans(await readPlans(), false, subscribedBefore).flatMap(p => p.track === track && p.priceEgp !== null ? [p.priceEgp] : []));
       return matchPayment(null, await unclaimedPayments(db, sinceMs, nowMs), { phone, prices, sentAtMs: null }).kind === 'confirmed';
     },

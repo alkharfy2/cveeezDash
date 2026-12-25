@@ -101,7 +101,8 @@ export async function POST(request: NextRequest) {
     const id = inboundId as string;
     const flag = (value: unknown) => value === true || value === 'true';
     const identity = simIdentity(op.uid, label), nowMs = Date.now();
-    const doc = await ensureConversation(ctx.db, { ...identity, transport: 'sim', nowMs, synthetic: flag(body.synthetic), sim: { staffUid: op.uid, label } });
+    const doc = await ensureConversation(ctx.db, { ...identity, transport: 'sim', nowMs, synthetic: flag(body.synthetic), sim: { staffUid: op.uid, label },
+      ...(body.style === 'guided' || body.style === 'classic' ? { style: body.style } : {}) });
     if (doc.transport !== 'sim' || doc.sim?.staffUid !== op.uid) return NextResponse.json({ error: 'not_found' }, { status: 404 });
     if (file && doc.state.synthetic) return NextResponse.json({ error: 'synthetic_no_files' }, { status: 400 });
     if (await hasProcessedInbound(ctx.db, identity.convId, id)) return NextResponse.json({ status: 'duplicate', replies: [], stage: doc.state.stage, owner: doc.state.owner });

@@ -50,6 +50,23 @@ export async function loadModelCompare(db: Firestore, scope: 'live' | 'test') {
       models: [...models].map(([by, m]) => ({ by, customers: m.customers.size, answers: m.answers, dropped: m.dropped, toPay: m.toPay.size, paid: m.paid.size })).sort((a, b) => a.by.localeCompare(b.by)) };
   } catch { return null; }
 }
+/** Since then half of the new customers get the guided conversation and half the classic one (DECISIONS #170). Only events that name their style count. */
+export const CHAT_COMPARE_SINCE_MS = Date.parse('2026-12-25T00:00:00Z');
+export async function loadChatCompare(db: Firestore, scope: 'live' | 'test') {
+  try {
+    const read = (names: FunnelEventName[], limit: number) => db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('name', 'in', names).where('atMs', '>=', CHAT_COMPARE_SINCE_MS)
+      .orderBy('atMs', 'desc').select('name', 'convId', 'atMs', 'transport', 'test', 'chat').limit(limit + 1).get();
+    const [steps, results] = await Promise.all([read(['started', 'jobs_listed', 'preview_shown'], 4000), read(['payment_method_sent', 'activated'], 1000)]);
+    const styles = (['guided', 'classic'] as const).map(style => ({ style, customers: new Set<string>(), jobs: new Set<string>(), toPay: new Set<string>(), paid: new Set<string>() }));
+    for (const e of [...steps.docs, ...results.docs].map(d => d.data())) {
+      const one = styles.find(({ style }) => style === e.chat);
+      if (!one || (e.transport === 'gateway' && e.test !== true) !== (scope === 'live')) continue;
+      (e.name === 'started' ? one.customers : e.name === 'payment_method_sent' ? one.toPay : e.name === 'activated' ? one.paid : one.jobs).add(e.convId);
+    }
+    return { truncated: steps.size > 4000 || results.size > 1000,
+      styles: styles.map(({ style, customers, jobs, toPay, paid }) => ({ style, customers: customers.size, jobs: jobs.size, toPay: toPay.size, paid: paid.size })) };
+  } catch { return null; }
+}
 /** Null = the (name, atMs) index is not there yet: the rest of the page must not fail with it. */
 async function loadAiAnswers(db: Firestore, nowMs: number, scope: 'live' | 'test') {
   try {
@@ -155,7 +172,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
   const llmUsdPerSubscriber = scope === 'live' && active.length ? (llm.spent / 1_000_000) / active.length : null;
 
   // ── The model's answers to customers, last 7 days: how many were sent, how many the guard dropped, and why ──
-  const [aiAnswers, modelCompare] = await Promise.all([loadAiAnswers(db, nowMs, scope), loadModelCompare(db, scope)]);
+  const [aiAnswers, modelCompare, chatCompare] = await Promise.all([loadAiAnswers(db, nowMs, scope), loadModelCompare(db, scope), loadChatCompare(db, scope)]);
 
   // ── O7 funnel, last 7 days ──
   const funnel = summarizeFunnel(await loadFunnelEvents(db, nowMs - 7 * DAY, nowMs, 5000, scope));
@@ -187,7 +204,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     o3: { denominator: firstEnded.length, renewed, rate: ratio(renewed, firstEnded.length), target: 0.3, hiredNotTracked: true, truncated: subscriptionsTruncated },
     o4: { cohorts: o4, target: 0.04, truncated: historyTruncated },
     o6: { llmUsdPerSubscriber, moderatorMinutes: null, targetEgp: 250, truncated: subscriptionsTruncated },
-    o7: { ...funnel, truncated: funnelTruncated }, spend, aiAnswers, modelCompare,
+    o7: { ...funnel, truncated: funnelTruncated }, spend, aiAnswers, modelCompare, chatCompare,
     number: { session, count: typeof l.count === 'number' ? l.count : 0, cap: 80, kinds, haltedUntilMs },
     // Spend, the number's counter and these operations counts are shared by both scopes (labelled so on the page).
     ops: { reviewWaiting: live.length, oldestReviewMs: live.length ? Math.min(...live.map(i => i.record.createdAtMs)) : null,
