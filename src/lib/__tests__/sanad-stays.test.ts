@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
  */
 import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { chat as guidedChat } from './sanad-guided-chat';
 import * as copy from '../sanad/funnel/copy';
 import type { OfferTerms } from '../sanad/plans/config';
 import type { PaymentMethod } from '../sanad/plans/types';
@@ -156,6 +157,52 @@ async function main() {
   c = await Chat.atOffer({ list: query => query.field.roleId === 'srv_cleaner' ? [] : items }); await c.say('شغل كافيهات أو تنضيف'); assert.ok(c.text.startsWith(copy.SAME_AT_OFFER), c.text); assert.deepEqual(c.state.offerSearch?.field, waiter);
   c = await Chat.atOffer({ list: () => [...cleaner, ...items] }); await c.say('شغل كافيهات في القاهرة'); assert.match(c.text, /▪️ عامل نظافة[\s\S]*▪️ محاسب/u, 'one new job makes it a new list');
   c = await Chat.atOffer({ list: () => items.map(item => ({ ...item, elsewhere: true })) }); await c.say('شغل كافيهات في أسوان'); assert.match(c.text, /مفيش فرص قريبة منك/u, 'another city with nothing near it is news');
+  // #172, a real evening: «مش ينفع», «لا», «هخش على جوجل», «لا», «مش هحتاج واحد نصاب». He got the receipt line, the same three jobs and «ابعت 1 أو 2» after it.
+  const PUSH = /ابعت 1|1️⃣|الإيصال|▪️/u, rejected = { kind: 'rejected', text: '', reason: 'free' } as Answer, down = { kind: 'down', text: '' } as Answer;
+  const says = (textAr: string, invite = true): Answer => ({ kind: 'answer', text: textAr, invite } as Answer);
+  for (const [name, ai] of [['the guard dropped it', rejected], ['the model is down', down], ['answered', says('تمام، براحتك.')], ['noted', { kind: 'noted', text: '' } as Answer]] as const) {
+    c = await Chat.atOffer({ ai }); await c.say('2'); assert.equal(c.state.payment?.awaitingReceipt, true); await c.say('لا'); assert.equal(c.text, copy.ASK_REASON);
+    const searches = c.searched.length;
+    for (const said of ['وانا كده كده هخش على جوجل وهبحث عن وظائف محاسب', 'لا', 'هدور على شغل محاسب بنفسي', 'مش هحتاج واحد نصاب', 'قلت نصابين حرمية', 'نصابين', '🛌', 'تمام', 'انا شغال اصلا']) {
+      await c.say(said); assert.doesNotMatch(c.text, PUSH, `${name}: ${said} → ${c.text}`); assert.equal(c.state.owner, 'sanad', name);
+      if (said !== 'انا شغال اصلا') assert.doesNotMatch(c.text, /بطريقة تانية/u, `${name}: ${said}`);
+      if (said === 'قلت نصابين حرمية') assert.equal(c.text, copy.OFFER_GOODBYE); if (said === 'نصابين') assert.equal(c.last.replies.length, 0, 'said once, not three times');
+    }
+    assert.equal(c.searched.length, searches, 'nobody asked for a search');
+    // He comes back by himself: the price, then the week.
+    await c.say('بكام الأسبوع'); assert.match(c.text, /1️⃣|ابعت 1/u, `${name}: ${c.text}`); await c.say('1'); assert.equal(c.state.payment?.plan, 'trial', name); assert.equal(c.state.payment?.awaitingReceipt, true);
+    assert.ok(!c.state.declined && !c.state.accused);
+  }
+  // Called a fraud right after the payment details: the honest answer, and it is the one thing they get.
+  c = await Chat.atOffer({ ai: says('حقك تحذر. الفلوس مقابل البحث والـCV، ومحدش هنا بيوعدك بوظيفة.') }); await c.say('1'); await c.say('1'); await c.say('شكرا نصابين مصر'); assert.equal(c.text, 'حقك تحذر. الفلوس مقابل البحث والـCV، ومحدش هنا بيوعدك بوظيفة.');
+  c = await Chat.atOffer({ ai: rejected }); await c.say('1'); await c.say('1'); await c.say('شكرا نصابين مصر'); assert.equal(c.text, copy.TRUST_ANSWER);
+  // A picture after it may still be the transfer, and somebody who says the money is sent gets a person, whatever he calls us.
+  (await c.say('', 'image')).person('payment');
+  c = await Chat.atOffer(); await c.say('1'); await c.say('1'); await c.say('حوّلت الفلوس'); (await c.say('انتو نصابين')).person('payment');
+  // «ده نصب؟» asks, and is answered as before.
+  c = await Chat.atOffer({ ai: rejected }); await c.say('ده نصب؟'); assert.ok(c.text.startsWith(copy.TRUST_ANSWER) && /ابعت 1/u.test(c.text), c.text);
+  // After a no: their reason is answered with the next step once, a job they ask for is searched, a promise to pay gets the receipt line, «2» is the month.
+  const no = async (ai: Answer = says('أول رد.')) => { const chat = await Chat.atOffer({ ai }); await chat.say('لا شكرا'); assert.equal(chat.text, copy.ASK_REASON); return chat; };
+  c = await no(); await c.say('مش مقتنع بصراحة'); assert.match(c.text, /^أول رد\.\n[^]*ابعت 1/u); await c.say('طيب والوظايف دي حقيقية'); assert.equal(c.text, 'أول رد.');
+  c = await no(); await c.say('مش هدفع حاجة'); assert.equal(c.text, 'أول رد.'); await c.say('تمام'); assert.equal(c.text, copy.LATER); await c.say('تمام'); assert.equal(c.last.replies.length, 0);
+  c = await no(); c.shop.list = () => cleaner; await c.say('عايز شغل تنضيف في القاهرة'); assert.match(c.text, /▪️ عامل نظافة[^]*ابعت 1/u);
+  c = await no(); await c.say('2'); assert.equal(c.text, copy.choosePlanAr(OFFER)); (await c.say('2')).menuFor('month');
+  c = await Chat.atOffer({ ai: rejected }); await c.say('1'); await c.say('1'); await c.say('لا'); await c.say('لا'); assert.equal(c.text, copy.OFFER_GOODBYE); await c.say('خلاص هشترك'); assert.equal(c.state.payment?.awaitingReceipt, true, c.text); assert.ok(!c.state.declined);
+  // «هحول بكره» after a goodbye: they have the account, so the receipt line is the answer.
+  c = await Chat.atOffer({ ai: rejected }); await c.say('1'); await c.say('1'); await c.say('لا'); await c.say('لا'); assert.equal(c.state.payment?.awaitingReceipt, false); await c.say('هحول بكره'); assert.equal(c.text, copy.RECEIPT_PROMPT); assert.equal(c.state.payment?.awaitingReceipt, true);
+  // Money of theirs with us is never answered with a goodbye.
+  c = await Chat.atOffer(); await c.say('لا'); await c.say('خدتوا فلوسي يا حرامية'); assert.equal(c.last.handoff?.reason, 'payment'); assert.notEqual(c.text, copy.OFFER_GOODBYE);
+  // The guided conversation keeps to the same: quiet after the no, and their own word opens it again.
+  { const g = guidedChat(), push = /اكتب «نبدأ»|1️⃣|▪️/u; for (const said of ['محتاج شغل نظافة في القاهرة', 'من غير خبرة', '1', '1']) await g.say(said); assert.equal(g.state.guided?.step, 'offer');
+    assert.equal(await g.say('لا'), copy.ASK_REASON); const searches = g.calls.filter(call => call.name === 'suggestJobs').length;
+    for (const [said, answer] of [['هدوّر على شغل نظافة بنفسي على جوجل', copy.LATER], ['مش هحتاج واحد نصاب', copy.TRUST_ANSWER], ['نصابين', copy.OFFER_GOODBYE], ['نصابين', ''], ['تمام', '']]) {
+      const got = await g.say(said); assert.equal(got, answer, said); assert.doesNotMatch(got, push); }
+    assert.equal(g.calls.filter(call => call.name === 'suggestJobs').length, searches); assert.equal(g.state.guided?.step, 'offer');
+    assert.match(await g.say('بكام'), /250/u); assert.ok(!g.state.declined); await g.say('نبدأ'); assert.equal(g.state.guided?.step, 'method'); }
+  // The model hears that they said no, and only then.
+  { const heardBy: string[][] = [], chat = await Chat.atOffer(); const ask = async (said: string) => { const id = `q${heardBy.length}`; chat.now += 20_000;
+      const r = await step(chat.state, { kind: 'inbound', adLead: false, message: { id, atMs: chat.now, text: said, kind: 'text', file: null } }, { ...services({}), async answerQuestion(input) { heardBy.push(input.customer); return says('رد.'); } }); chat.state = structuredClone(r.state); };
+    await ask('المكان فين بالظبط'); await ask('لا شكرا'); await ask('المكان فين بالظبط'); assert.deepEqual(heardBy.map(lines => lines.includes(copy.SAID_NO_FACT)), [false, true]); }
   assert.ok(copy.isOfferQuestion(copy.OFFER_REMINDER)); assert.equal(copy.offerVersion(copy.OFFER_REMINDER), 'choice');
   console.log('✓ Sanad stays with the customer; money, a crisis and subscribers wait for a person; the written offer opens the payment');
 }

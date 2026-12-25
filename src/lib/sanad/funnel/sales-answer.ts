@@ -10,7 +10,7 @@ import { callStructured, type SanadEnv, type SanadLlmProvider } from '../llm/typ
 import { outsideCurrentFields, searchChoices } from './job-search';
 import { containsContact } from './scrub';
 
-export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v4';
+export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v5';
 const MAX_ANSWER_CHARS = 480, MIN_ANSWER_CHARS = 8;
 
 /** noted = thanks, «تمام» or a detail about themselves; staff = only a person can settle it; discount/refund = the team's decisions, worded by the code;
@@ -87,6 +87,7 @@ WHAT REAL CUSTOMERS SAY, AND WHAT CONVINCES THEM
 - «هفكر», «بعدين»: that is fine. Ask what they would need to know to decide.
 - «معنديش خبرة», «سني كبير»: Sanad looks for jobs that fit their level; the CV is written from what they really did. No promise.
 - They waited or are annoyed: one short apology, then the answer.
+- CUSTOMER says they said no to the subscription: they decided. Two short sentences at most, only about what they wrote: no price, no week to try, nothing to start. Called a fraud: say what the money is for and that nobody here promises a job, and leave it there.
 
 kind
 answer = they asked something or raised a doubt and textAr answers it;

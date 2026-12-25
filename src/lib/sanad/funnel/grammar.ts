@@ -1108,6 +1108,21 @@ export const despair = (text: string): boolean => /(?:^| )و?(?:[هاحب]?ا?(?
 /** Swearing at us. It is an answer too, and it asks for no question back. */
 export const insults = (text: string): boolean => !/[?؟]/u.test(text) && normalizeLoose(text).split(' ').length <= 8
   && /(?:^| )(?:يا (?:ولاد \S+ )?(?:نصاب|نصابين|حرامي|حراميه|كلب|كلاب|حيوان|حيوانات|حمار|غبي|اغبيا|زباله|وسخ\S*|متخلف\S*)|ولاد (?:ال)?(?:كلب|وسخه|\S*حبه)|كس ?ام\S*|خرا|احا)(?= |$)/u.test(normalizeLoose(text));
+/** «مش هحتاج واحد نصاب», «شكرا نصابين مصر»: they call us a fraud and ask nothing. A question, a fear, a story about somebody else and «مش نصب» are not that. */
+export const accuses = (text: string): boolean => {
+  const value = normalizeLoose(text);
+  return !/[?؟]/u.test(text) && value.split(' ').length <= 10
+    && !/(?:^| )(?:و|ف|ل|ب)?(?:ولا|هل|لو|بس|كان|كانت|كانو|كانوا|قبل|خايف\S*|قلقان\S*|بخاف|ممكن|يكون\S*|تكون\S*|متكون\S*|ليكون\S*|[يت]طلع\S*|اتنصب\S*|بيتنصب\S*|قابلت\S*|جالي|ناس|شركات|مكاتب|اعلانات|في|فيه|كتير|حد|غير\S*)(?= |$)|(?:^| )(?:مش|مو) (?:نص|حرام)/u.test(value)
+    && /(?:^| )(?:يا ?|و|ال)?(?:نصاب|نصابه|نصابين|نصابيين|حرامي|حراميه|حرميه|محتال|محتالين)(?= |$)|(?:^| )(?:ده|دا|دي|كده|كله|كلو|انتو|انتوا|انتم) (?:كله |كلو )?(?:نصب|نصبه|احتيال)(?= |$)/u.test(value);
+};
+/** «خدتوا فلوسي يا حرامية»: they say money of theirs is with us. */
+export const wantsMoneyBack = (text: string): boolean => /(?:^| )(?:و|ف)?(?:خدت\S*|اخدت\S*|سرقت\S*|رجع\S*|هات\S*|فين|عايز\S?|عاوز\S?) (?:\S+ )?فلوسي(?= |$)/u.test(normalizeLoose(text));
+/** «هخش على جوجل وهبحث عن وظايف أمن», «هدوّر بنفسي»: they will search without us, a no and not a search for us to run. */
+export const searchesAlone = (text: string): boolean => {
+  const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').test(value);
+  return !/[?؟]/u.test(text) && value.split(' ').length <= 25 && says('(?:و|ف)?[هح]ا?(?:دور|بحث|قدم|شوف|لاقي)(?!ل)\\S{0,3}')
+    && (says('لوحدي|بنفسي|مع نفسي') || says('(?:ال)?(?:جوجل|نت|انترنت|متصفح)|google') && says('(?:ال)?(?:شغل|وظيفه|وظايف|وظائف)'));
+};
 /** What people ask under the free list, before the yes lets the model answer (campaign 2026-12-23: each got the consent question again and nothing else). */
 export type EarlyQuestion = 'age' | 'degree' | 'contact' | 'hours' | 'salary' | 'place' | 'office' | 'guarantee' | 'licence' | 'others' | 'no_pay';
 export function earlyQuestion(text: string): EarlyQuestion | null {

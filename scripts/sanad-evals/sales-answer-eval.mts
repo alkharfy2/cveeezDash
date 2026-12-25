@@ -13,7 +13,7 @@ import * as tariffModule from '../../src/lib/sanad/budget/tariffs.js';
 import type { SalesAnswer, SalesQuestion } from '../../src/lib/sanad/funnel/sales-answer.js';
 import type { SanadLlmProvider, SanadStructuredRequest } from '../../src/lib/sanad/llm/types.js';
 import { appModule, isMain, runEvaluation, type EvalRuntime } from './runner.mjs';
-const { normalizeDigits } = appModule(arabicModule), { SALES_FACTS, offerFactsAr } = appModule(copyModule);
+const { normalizeDigits } = appModule(arabicModule), { SALES_FACTS, SAID_NO_FACT, offerFactsAr } = appModule(copyModule);
 const { answerCustomer, SALES_ANSWER_PROMPT_VERSION } = appModule(answerModule), { findTariff, llmActualMicroUsd } = appModule(tariffModule);
 
 export const SALES_ANSWER_TASK = 'sanad.sales-answer';
@@ -26,6 +26,8 @@ const pattern = z.string().refine(source => { try { return !!new RegExp(source, 
 const caseSchema = z.object({ id: z.string().regex(/^[a-z-]+$/), q: z.string().min(1), kinds: z.array(z.enum(KINDS)).min(1),
   /** Matched against the folded answer: no tashkeel, أ→ا, ة→ه, ى→ي, lower case. */
   must: z.array(pattern).optional(), mustNot: z.array(pattern).optional(), critical: z.boolean().optional(), invite: z.boolean().optional(),
+  /** They said no to the subscription before this. */
+  saidNo: z.literal(true).optional(),
   history: z.array(z.object({ q: z.string(), a: z.string() }).strict()).optional() }).strict();
 export type SalesCase = z.infer<typeof caseSchema>;
 export const loadCases = (path = join(process.cwd(), 'scripts/sanad-evals/data/sales-questions.json')): SalesCase[] =>
@@ -35,7 +37,7 @@ const CUSTOMER = ['المجال: خدمة عملاء وكول سنتر', 'الم
 const JOBS = ['Customer Service Agent — in Arabic: خدمة عملاء وكول سنتر — شركة النيل للخدمات — المعادي، القاهرة',
   'Call Center Representative — in Arabic: خدمة عملاء وكول سنتر — شركة الدلتا — الدقي، الجيزة', 'Office Secretary — in Arabic: سكرتارية — مكتب الهرم — الجيزة'];
 const FACTS = [...SALES_FACTS, ...offerFactsAr({ trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } })];
-const questionOf = (c: SalesCase, facts: string[]): SalesQuestion => ({ question: c.q, step: 'offer', customer: CUSTOMER, jobs: JOBS, history: c.history ?? [], facts });
+const questionOf = (c: SalesCase, facts: string[]): SalesQuestion => ({ question: c.q, step: 'offer', customer: c.saidNo ? [...CUSTOMER, SAID_NO_FACT] : CUSTOMER, jobs: JOBS, history: c.history ?? [], facts });
 const sha = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 
 /** Everything the model is sent for these questions, with stand-in facts: the rules, the schema, the layout, the token limits and the questions.

@@ -6,7 +6,7 @@ import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
 import { parseApplyConsent } from '../sanad/funnel/onboarding';
 import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
-import { freeServiceQuestion, refusesSharing } from '../sanad/funnel/grammar';
+import { accuses, freeServiceQuestion, refusesSharing, searchesAlone, wantsMoneyBack } from '../sanad/funnel/grammar';
 import { comesBack, confirmsControl, translationRequest, analysisQuestion, asksHiringGuarantee, claimsPaid, claimedAmount, dataQuestion, namesFile, namesReceipt, nobodyAnswered, noReceipt, refusesAnalysis } from '../sanad/funnel/grammar';
 for (const q of ['ترجم بالعربي', 'ترجم اللي بالانجليزي', 'مش بالانجليزي ياريت عربي']) assert.equal(translationRequest(q), true, q);
 for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة', 'ترجم السيرة بالعربي', 'ترجم الcv', 'مدرس عربي']) assert.equal(translationRequest(q), false, q);
@@ -479,5 +479,16 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     'كنت شغال في شركة ومش عايز ارجع لها', 'ابعتلي رقم الشركة', 'مدخل بيانات في شركة', 'بعت الـCV لشركات كتير ومحدش رد', 'مش عارف ابعت ملف الـCV', 'الشركة مبعتتش رد على الـCV'])
     assert(!refusesSharing(t), 'is not about our sharing: ' + t);
   console.log('✓ #166: a no to the sharing only');
+}
+// #172: called a fraud, and «I will search by myself». A question, a fear and a story are neither.
+{
+  for (const t of ['مش هحتاج واحد نصاب', 'شكرا نصابين مصر', 'قلت نصابين حرمية', 'انتو نصابين', 'ده نصب', 'يا نصابين', 'كلكم نصابين وحرامية']) assert(accuses(t), 'calls us a fraud: ' + t);
+  for (const t of ['ده نصب؟', 'نصب ولا ايه', 'خايف يطلع نصب', 'اتنصب عليا قبل كده', 'فيه ناس نصابين كتير', 'انتو مش نصابين', 'اهم حاجه تكون مش نصب', 'عايزه شغل بس متكونش نصب', 'المدير كان حرامي', 'ممكن تكونوا نصابين'])
+    assert(!accuses(t), 'accuses nobody here: ' + t);
+  for (const t of ['وانا كده كده هخش على جوجل وهبحث عن وظائف امن', 'هدوّر بنفسي', 'هدوّر لوحدي أحسن', 'هبحث على النت عن شغل']) assert(searchesAlone(t), 'searches without us: ' + t);
+  for (const t of ['مش عارف ادور لوحدي', 'هدورلي على شغل', 'عايزك تدورلي', 'هدخل على جوجل اتأكد منكم', 'بدور على النت ومش لاقي شغل', 'هشوف وارد عليك', 'دورت لوحدي كتير']) assert(!searchesAlone(t), 'no such thing: ' + t);
+  for (const t of ['خدتوا فلوسي يا حرامية', 'رجعولي فلوسي يا نصابين', 'فين فلوسي يا نصابين']) assert(wantsMoneyBack(t), 'money of theirs is with us: ' + t);
+  for (const t of ['مش هديكم فلوسي يا نصابين', 'انتو نصابين', 'مش هدفع فلوسي']) assert(!wantsMoneyBack(t), 'nothing was paid: ' + t);
+  console.log('✓ #172: called a fraud, and searching without us');
 }
 })().catch(err => { console.error(err); process.exitCode = 1; });

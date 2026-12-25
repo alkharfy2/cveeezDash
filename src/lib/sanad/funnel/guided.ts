@@ -768,6 +768,8 @@ export function createGuided(c: GuidedContext) {
     if (hear.wantsNone(text) || grammar.jobsComplaint(text)) { toWhy(); return done(); }
     if ((grammar.nextStepsRequest(text) || grammar.paywallIntent(text) === 'how') && !grammar.asksHiringGuarantee(text)) { ask(`${say.stepsAr(f())}\n\n${prompt()}`); return done(); }
     if (hear.tooFar(text) && !searchChoices(text).place) { c.go('job_search'); next('why', 'place'); ask(say.askOtherPlaceAr(f())); return done(); }
+    // «هدوّر بنفسي على جوجل» (#172) is a no, not a search for us to run.
+    if (grammar.searchesAlone(text)) return false;
     const { field, place } = searchChoices(text);
     if (!field && !/[?؟]/u.test(text) && text.split(/\s+/u).length <= 6 && outsideCurrentFields(text) && hear.closedField(text)) { toClosed(hear.closedField(text)); return done(); }
     return (field || place) && (saysSearch(text) || grammar.routingIntent(text) === 'job' || text.split(/\s+/u).length <= 4) && !/[?؟]/u.test(text) ? searchAgain(text) : false;

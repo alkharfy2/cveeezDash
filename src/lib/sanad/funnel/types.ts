@@ -351,6 +351,10 @@ export interface FunnelState {
     /** The jobs of the last list here: the same ones again are said to be the same, not shown a third time (#170). */ shown?: string[] };
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
+  /** They said no at the offer (#172): nothing sent there ends in «ابعت 1 أو 2» or asks for the receipt until they ask about the subscription themselves. */
+  declined?: boolean;
+  /** They called it a fraud, or swore: 1 = answered once, 2 = said goodbye; after that nothing. */
+  accused?: 0 | 1 | 2;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
   planAsked?: boolean;
   /** The last message that asked them to choose at the offer; a «1» or «صح» typed before it arrived answers something else. */
