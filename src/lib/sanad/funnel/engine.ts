@@ -26,7 +26,7 @@ import { cardTextAr, demographicsShown, handoffNoteAr, profileFromWords, refresh
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type Avoid, type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
-  sharesWithEmployers, type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
+  sharesWithEmployers, type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type JobSuggestion, type QuestionDispatch, type StepResult,
 } from './types';
 
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
@@ -2131,12 +2131,29 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       const sameSearch = !s.offerSearch?.unseen && !out && !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !named && grammar.routingIntent(text) !== 'job');
       if (where && !sameSearch) {
+        const last = s.offerSearch?.unseen ? [] : s.offerSearch?.shown ?? s.preview?.vacancyIds ?? [];
         s.awaiting = null; s.offerSearch = { ...(field ? { field } : {}), ...(place ?? s.offerSearch?.place ? { place: place ?? s.offerSearch?.place } : {}) };
         // The lists after payment follow the profile: a field named now replaces one they no longer want at all.
         if (field && !left && chosenRoles(field).length) s.profile = { ...s.profile, track: field.track, roleIds: chosenRoles(field) };
         const any = !field && !left, target = field ?? (any ? ANY_FIELD : { track: s.profile.track!, roleId: s.profile.roleIds[0] ?? null });
-        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly, ...(languages ? { languages } : {}), ...(arabicOnly ? { arabicOnly } : {}),
+        const search = (wanted: JobSearch['field']) => service('suggestJobs', () => services.suggestJobs?.({ field: wanted, place: where, remoteOnly, ...(languages ? { languages } : {}), ...(arabicOnly ? { arabicOnly } : {}),
           ...(any ? { any } : {}), ...(s.heardGender ? { gender: s.heardGender } : {}), ...(s.avoid ? { avoid: s.avoid } : {}) }, toMatchProfile(s, 'search')) ?? null, null);
+        // #170: «كافيهات أو تنضيف» got the same three restaurants again and again, and the cleaning jobs were never looked for.
+        // Another city with nothing near it: «مفيش فرص قريبة منك» is the news, even above the same jobs.
+        const same = (list: JobSuggestion[]) => list.length > 0 && !(place && list[0].elsewhere) && list.every(item => !!item.vacancyId && last.includes(item.vacancyId));
+        let items = await search(target);
+        if (items && named && (!items.length || same(items))) {
+          const second = text.split(/\s(?:أو|او)\s/u).map(part => searchChoices(part).field)
+            .find(f => f && (f.track !== named.track || f.roleId !== named.roleId) && !s.avoid?.tracks?.includes(f.track) && !(f.roleId && s.avoid?.roleIds?.includes(f.roleId)));
+          const others = second ? await search(second) : null;
+          if (second && others?.length && !same(others)) { items = others; s.offerSearch.field = second; }
+        }
+        const shown = items?.flatMap(item => item.vacancyId ?? []) ?? [];
+        if (shown.length) s.offerSearch.shown = shown;
+        if (items && !out && same(items)) {
+          remember(text, copy.SAME_AT_OFFER, true);
+          return say(copy.SAME_AT_OFFER + '\n\n' + (s.preview?.unsuited ? copy.SEARCH_ELSEWHERE : await offerTerms() ? await nextStep() : copy.PAYWALL_MENU));
+        }
         const listed = (out ? copy.avoidedAr(out) + '\n\n' : '') + copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true, ...(any ? { any } : {}) });
         const found = !(items && !items.length);
         remember(text, listed, found);

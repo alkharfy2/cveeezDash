@@ -59,6 +59,7 @@ function listing(job: SanadMatchJob, employer: string | null, own?: Governorate 
   const onlyFor = genderKnown ? null : postGender(job);
   const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
   return {
+    vacancyId: job.vacancyId,
     titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
     ...(job.roleId === null ? {} : { roleAr: roleLabel }),
     employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,

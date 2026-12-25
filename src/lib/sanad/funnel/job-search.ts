@@ -110,7 +110,7 @@ const workerFields: [Field, (said: Said) => boolean][] = [
   [{ track: 'hospitality', roleId: 'hsp_waiter' }, says(['ويتر', 'باريستا', 'بريستا', 'بارستا', 'جرسون', 'كافيه', 'كافيهات', 'كافتيريا', 'كابتن صالة', 'waiter'])],
   [{ track: 'hospitality', roleId: null }, says(['مطعم', 'مطاعم', 'فندق', 'فنادق', 'اغذية ومشروبات', 'الأغذية والمشروبات', 'hotel', 'hotels', 'restaurant'])],
   [{ track: 'services', roleId: 'srv_office_boy' }, says(['بوفيه', 'اوفيس بوي'])],
-  [{ track: 'services', roleId: 'srv_cleaner' }, says(['نظافه', 'نضافه', 'ونضافه'])],
+  [{ track: 'services', roleId: 'srv_cleaner' }, says(['نظافه', 'نضافه', 'ونضافه', 'تنظيف', 'تنضيف'])],
   [{ track: 'trades', roleId: 'trd_welder' }, says(['لحام', 'حدادة', 'حداد'])],
   [{ track: 'trades', roleId: 'trd_carpenter' }, says(['نجارة', 'نجار'])],
   [{ track: 'trades', roleId: 'trd_plumber' }, says(['سباكة', 'سباك', 'تسليك مجاري', 'مجاري'])],

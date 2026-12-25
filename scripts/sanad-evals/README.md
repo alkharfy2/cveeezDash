@@ -22,7 +22,7 @@ pool; these scripts do not add an unbudgeted free provider ladder.
 
 ## Sales answers: required before a changed prompt is deployed
 
-`sales-answer-eval` puts the 46 questions of `data/sales-questions.json` to the
+`sales-answer-eval` puts the 47 questions of `data/sales-questions.json` to the
 model through the live code path (`answerCustomer`, guard included) and grades what
 would reach the customer: `ok`, `off` (sendable, but missing the point), `dropped`
 (the guard stopped it; they get the fixed menu), `wrong`. It passes with 90% `ok`
