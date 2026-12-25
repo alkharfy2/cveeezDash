@@ -158,8 +158,8 @@ export default function SanadTalentPage() {
       <Section title={`النتايج: ${rows.length}`}>
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border bg-surface py-2">
           <Button size="sm" variant="outline" disabled={!rows.length} onClick={() => setPicked(new Set([...picked, ...rows.map(row => row.id)].slice(0, EXPORT_CAP)))}>اختار النتايج كلها</Button>
-          {picked.size > 0 && <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>الغي الاختيار</Button>}
           <Button size="sm" disabled={!picked.size || picked.size > EXPORT_CAP || busy} onClick={() => setSending(true)}><Download aria-hidden className="h-4 w-4" /> جهّز ملف لشركة ({picked.size})</Button>
+          {picked.size > 0 && <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>الغي الاختيار</Button>}
           {picked.size >= EXPORT_CAP && <span className="text-sm text-text-muted">أقصى عدد في الملف الواحد {EXPORT_CAP}.</span>}
         </div>
         {!rows.length && <p className="py-8 text-center text-text-muted">{data.rows.length ? 'مفيش حد مطابق. قلل الفلاتر أو اعرض اللي بياناتهم ناقصة.' : 'لسه مفيش حد وافق على المشاركة. القائمة بتتملي من العملاء الجداد بعد ما سؤال الموافقة الجديد يشتغل.'}</p>}
@@ -169,7 +169,7 @@ export default function SanadTalentPage() {
             <p className="flex flex-wrap items-center gap-2"><span className="font-semibold">{row.roleIds.map(id => ROLE_LABEL_AR[id]).join('، ') || (row.track ? SANAD_TRACK_LABEL_AR[row.track] : 'مجال تاني')}</span>
               {!row.confirmed && <Badge variant="outline">ما أكدش بياناته</Badge>}
               {row.sharedWith.length > 0 && <Badge variant="outline">اتبعت لـ {row.sharedWith.map(s => s.company).join('، ')}</Badge>}</p>
-            <p className="text-text-muted">{[yearsAr(row.years), row.governorate ? GOVERNORATE_LABEL_AR[row.governorate] : row.cityText ?? 'المدينة مش معروفة',
+            <p className="text-text-muted">{[row.years === null ? yearsAr(null) : `خبرة ${yearsAr(row.years)}`, row.governorate ? GOVERNORATE_LABEL_AR[row.governorate] : row.cityText ?? 'المدينة مش معروفة',
               row.salaryFloorEgp !== null && `طالب ${row.salaryFloorEgp} جنيه`, row.noticePeriod && `يبدأ ${NOTICE_LABEL_AR[row.noticePeriod]}`,
               row.militaryStatus && row.militaryStatus !== 'not_applicable' && MILITARY_LABEL_AR[row.militaryStatus], `آخر كلام ${day.format(row.lastSeenAtMs)}`].filter(Boolean).join(' · ')}</p>
             {row.summaryAr && <p>{row.summaryAr}</p>}
@@ -190,7 +190,7 @@ export default function SanadTalentPage() {
 
     <Dialog open={sending} onOpenChange={setSending}>
       <DialogContent dir="rtl">
-        <DialogHeader className="text-start sm:text-start"><DialogTitle>ملف لشركة ({picked.size})</DialogTitle>
+        <DialogHeader className="pr-8 text-start sm:text-start"><DialogTitle>ملف لشركة ({picked.size})</DialogTitle>
           <DialogDescription>الملف فيه الاسم والموبايل والخبرة. بنسجل مين اتبعت لمين عشان نقدر نرد لو حد سأل.</DialogDescription></DialogHeader>
         <Field label="اسم الشركة"><Input value={company} maxLength={120} onChange={e => setCompany(e.target.value)} /></Field>
         <Field label="الوظيفة (اختياري)"><Input value={jobTitle} maxLength={120} onChange={e => setJobTitle(e.target.value)} /></Field>

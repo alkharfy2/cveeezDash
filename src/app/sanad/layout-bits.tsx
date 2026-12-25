@@ -19,9 +19,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
   );
 }
 
-export function Section({ dir, title, children }: { dir: 'rtl' | 'ltr'; title: string; children: ReactNode }) {
+export function Section({ dir, title, id, children }: { dir: 'rtl' | 'ltr'; title: string; id?: string; children: ReactNode }) {
   return (
-    <section dir={dir} lang={dir === 'rtl' ? 'ar' : 'en'} className={`space-y-3 ${dir === 'rtl' ? 'text-right' : 'text-left'}`}>
+    <section id={id} dir={dir} lang={dir === 'rtl' ? 'ar' : 'en'} className={`space-y-3 ${dir === 'rtl' ? 'text-right' : 'text-left'}`}>
       <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
