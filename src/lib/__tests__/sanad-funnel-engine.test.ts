@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
     let r = await run(at(), inbound('المكان فين'), ai(null)); assert.equal(text(r), copy.PAYWALL_MENU);
     r = await run(r.state, inbound('المكان فين'), ai(null)); assert.equal(r.handoff?.reason, 'unclassified');
-    // Lines typed before our reply reached them are one misunderstanding (#174): a burst calls nobody, the next unclear message after they read us does.
+    // Lines typed before our reply reached them are one misunderstanding (#175): a burst calls nobody, the next unclear message after they read us does.
     { const typed = (words: string, lastShownAtMs?: number): FunnelInput => { const input = inbound(words) as Extract<FunnelInput, { kind: 'inbound' }>; return { ...input, message: { ...input.message, ...(lastShownAtMs !== undefined ? { lastShownAtMs } : {}) } }; };
       const shownAt = ++clock; let burst = await run(at(), typed('المكان فين', shownAt), ai(null)); assert.equal(burst.state.unknownCount, 1);
       for (const line of ['يعني فين', 'اقصد العنوان']) { burst = await run(burst.state, typed(line, shownAt), ai(null)); assert.equal(burst.handoff, null, line); assert.equal(burst.state.unknownCount, 1); assert.equal(burst.replies.length, 1); }

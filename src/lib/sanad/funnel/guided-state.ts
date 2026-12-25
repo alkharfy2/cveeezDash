@@ -69,6 +69,8 @@ export interface GuidedState {
   jobs?: GuidedJob[];
   /** Nothing in their own place: the list came from the nearest one. */
   farther?: boolean;
+  /** They turned the farther ones down: only their own place counts, until they name another. */
+  near?: true;
   seen?: string[];
   chosen?: GuidedJob;
   cv?: GuidedCv;

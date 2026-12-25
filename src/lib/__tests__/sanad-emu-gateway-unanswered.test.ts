@@ -171,7 +171,7 @@ async function main() {
     }, { gatewayConversationId: id(22) });
     assert.equal((await place.ref.get()).data()!.reason, 'prompt_superseded');
     assert.ok(sent.length >= 1 && !sent.includes(place.text), sent.join('|'));
-    // (7) The guided chat (#171): each step says all it knows, so the newest one goes out alone; the greeting always goes, without the three questions they answered already (#174).
+    // (7) The guided chat (#171): each step says all it knows, so the newest one goes out alone; the greeting always goes, without the three questions they answered already (#175).
     await db.doc('sanad_config/chat').set({ share: 1 }); sent.length = 0;
     await inbound(230, 'السلام عليكم'); await run(230); await inbound(230, 'كول سنتر'); await run(230); await inbound(230, 'خبرة ٣ سنين'); await run(230); await inbound(230, 'الجيزة'); await run(230);
     const steps = (await outbox(230)).map(d => d.text); assert.equal(steps.length, 4, steps.join('\n---\n'));

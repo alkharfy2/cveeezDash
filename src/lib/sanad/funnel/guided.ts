@@ -18,7 +18,7 @@ import type { OfferTerms } from '../plans/config';
 import type { PaymentMethod, PaymentMethodId } from '../plans/types';
 import { erasureActive } from './erasure';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
-import { customerPlace } from './customer-place';
+import { customerPlace, refusesPlace } from './customer-place';
 import * as say from './guided-copy';
 import * as hear from './guided-hear';
 import type { GuidedAsk, GuidedCv, GuidedJob, GuidedState } from './guided-state';
@@ -211,7 +211,7 @@ export function createGuided(c: GuidedContext) {
     any?: true; home?: true; abroad?: true; closed?: string | null; out?: true }
   function listen(text: string): Heard {
     if (grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return {};
-    const heard: Heard = {}, one = g().ask, js = search(), choices = searchChoices(text), out = c.hearWishes(text);
+    const heard: Heard = {}, one = g().ask, js = search(), choices = { ...searchChoices(text), place: hear.saidPlace(text).place ?? undefined }, out = c.hearWishes(text);
     if (choices.field) heard.field = choices.field;
     else if (one === 'kind' || js.field?.track === 'engineering' && !js.field.roleId) {
       const kind = searchChoices(`مهندس ${text}`).field;
@@ -222,7 +222,7 @@ export function createGuided(c: GuidedContext) {
     if (choices.abroad) heard.abroad = true;
     if (grammar.homeJob(text)) heard.home = true;
     const licence = hear.saidLicence(text, one === 'licence'), salary = hear.saidSalary(text, one === 'salary'), age = hear.saidAge(text);
-    const years = one === 'licence' || one === 'salary' ? null : hear.saidYears(text, one === 'years') ?? (!one && g().step === 'ask' && g().years === undefined ? hear.listedYears(text) : null);
+    const years = one === 'licence' || one === 'salary' ? null : hear.saidYears(text, one === 'years') ?? (g().years === undefined && (!one && g().step === 'ask' || g().step === 'confirm' && grammar.menuChoice(text) === null) ? hear.listedYears(text) : null);
     if (licence) heard.licence = licence;
     if (salary !== null) heard.salary = salary;
     if (age !== null) heard.age = age;
@@ -233,6 +233,7 @@ export function createGuided(c: GuidedContext) {
     if (out) heard.out = true;
     return heard;
   }
+  const samePlace = (place: JobSearch['place']): boolean => { const at = search().place; return !!at && at.governorate === place.governorate && at.metro === place.metro; };
   const heardWork = (h: Heard): boolean => !!(h.field || h.place || h.any || h.home || h.salary !== undefined || h.licence || h.out);
   function apply(h: Heard, text: string): void {
     const st = s(), js = { ...search() }, state = g(), { excluded, languages, arabicOnly } = searchChoices(text);
@@ -240,7 +241,7 @@ export function createGuided(c: GuidedContext) {
       if (js.field && js.field.track !== h.field.track) delete state.licence;
       js.field = h.field; delete js.any;
     } else if (h.any) { js.any = true; delete js.field; }
-    if (h.place) { js.place = h.place; delete js.remoteOnly; }
+    if (h.place) { if (!samePlace(h.place)) delete state.near; js.place = h.place; delete js.remoteOnly; }
     if (h.home) js.remoteOnly = true;
     const left = [...new Set([...js.excluded ?? [], ...excluded ?? []])].filter(track => track !== h.field?.track);
     if (left.length) js.excluded = left; else delete js.excluded;
@@ -266,7 +267,7 @@ export function createGuided(c: GuidedContext) {
       const one = need.length === 1 ? need[0] : undefined;
       if (need.includes('years') && need.length < 3) tell('years');
       next('ask', one);
-      ask(intro(need.length === 3 ? say.askAr(need, f()) : [say.understoodAr(knownAr()), say.askAr(need, f())].filter(Boolean).join('\n'))); return;
+      ask(intro(need.length === 3 ? say.askAr(need, f()) : [say.understoodAr(knownAr()), one === 'work' && state.years === 0 ? say.askOtherWorkAr(f()) : say.askAr(need, f())].filter(Boolean).join('\n'))); return;
     }
     const kind = js.field?.track === 'engineering' && !js.field.roleId && !told.includes('kind') ? 'kind' as const
       : js.field?.track === 'driving' && js.field.roleId !== 'drv_delivery' && !state.licence && !told.includes('licence') ? 'licence' as const : null;
@@ -290,6 +291,7 @@ export function createGuided(c: GuidedContext) {
     if (!query) return null;
     const items = await c.service('suggestJobs', () => c.services.suggestJobs?.(query, null, { exclude: seen ?? [], ...(years !== undefined ? { years } : {}),
       ...(age !== undefined ? { age } : {}), ...(licence ? { licence } : {}), ...(minSalary ? { minSalary } : {}) }) ?? null, null);
+    if (g().near && items?.[0]?.elsewhere) return { query, far: false, jobs: [] };
     return items && { query, far: !!items[0]?.elsewhere, jobs: items.flatMap(({ found, titleAr, employerAr, placeAr: at, onlyFor }) => found
       ? [{ ...found, titleAr, employerAr, placeAr: at, ...(onlyFor ? { onlyFor } : {}) }] : []) };
   }
@@ -324,6 +326,14 @@ export function createGuided(c: GuidedContext) {
     if (!terms) { await c.handoff('subscribe', undefined, true); return; }
     ask(say.offerAr(job, terms, f())); c.event('pitch_sent');
   }
+  /** The list was from another governorate and they cannot go there. Nothing is asked again: what is true, and what they can do. */
+  function tooFarAway(): void {
+    g().near = true; c.go('job_search'); s().awaiting = null; next('none');
+    ask(say.noneAr(search().field ? workAr() : 'شغل', whereAr(), false, f()));
+  }
+  /** «بعيد», «في محافظتي», «ما ينفعش القاهرة», with no new place of their own. */
+  const cannotGo = (text: string): boolean => { const { place, refused } = hear.saidPlace(text);
+    return (hear.tooFar(text) || refused || grammar.nearMe(text) || refusesPlace(text)) && (!place || samePlace(place)) && !searchChoices(text).field; };
   const toWhy = (): void => { c.go('job_search'); s().awaiting = null; next('why'); ask(say.whyAr(f())); };
   /** New words about the work, the place or the pay: the next list follows them. */
   const noHousing = (text: string): string => hear.alsoWantsHousing(text) ? say.notSearchedAr(false) : '';
@@ -331,6 +341,7 @@ export function createGuided(c: GuidedContext) {
     const h = listen(text);
     if (h.closed !== undefined && !h.field) { toClosed(h.closed); return true; }
     if (h.abroad && !h.place) { ask(`بدوّر في مصر بس.\n\n${prompt()}`); return true; }
+    if (h.place && samePlace(h.place) && g().farther && !h.field && g().step !== 'ask') g().near = true;
     const late = unseen(), wrongAge = h.age !== undefined && !!g().jobs?.some(({ ad }) => ad.ageMin !== undefined && h.age! < ad.ageMin || ad.ageMax !== undefined && h.age! > ad.ageMax);
     if (!heardWork(h) && !wrongAge) {
       if (h.age === undefined && h.years === undefined) return false;
@@ -716,7 +727,7 @@ export function createGuided(c: GuidedContext) {
         if (pick === 'many') { ask(`نبدأ بواحدة. ${say.whichJobAr(f())}`); return done(); }
         if (pick) { await choose(jobs[pick.at]); return done(); }
         if (hear.notSearched(text) && !heardWork(listen(text))) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
-        if (hear.tooFar(text) && !searchChoices(text).place) { next('why', 'place'); ask(say.askOtherPlaceAr(f())); return done(); }
+        if (cannotGo(text) && (state.farther || hear.tooFar(text))) { if (state.farther) tooFarAway(); else { next('why', 'place'); ask(say.askOtherPlaceAr(f())); } return done(); }
         if (no) { toWhy(); return done(); }
         if (yes) { if (jobs.length !== 1) { ask(say.whichJobAr(f())); return done(); } await choose(jobs[0]); return done(); }
         return searchAgain(text);
@@ -724,12 +735,14 @@ export function createGuided(c: GuidedContext) {
       case 'why': {
         // «ولا وظيفة» again, while «إيه اللي مش مناسب؟» was on its way: its «وظيفة» is no «نوع الشغل».
         if (hear.wantsNone(text) && !/(?:^| )(?:تاني|تانيه|غير\S*)(?: |$)/u.test(normalizeLoose(text)) && !heardWork(listen(text))) { if (early()) return true; ask(prompt()!); return done(); }
+        if (state.farther && (!state.ask || state.ask === 'place') && cannotGo(text)) { tooFarAway(); return done(); }
         if (!state.ask) {
           const said = normalizeLoose(text), pick = choice ?? (/مكان|بعيد|مواصلات|محافظه/u.test(said) ? 1 : /مرتب|راتب|فلوس|قليل/u.test(said) ? 2 : /نوع|شغل|مجال|وظيفه/u.test(said) ? 3 : null);
           if (await searchAgain(text)) return true;
           if (pick !== 1 && hear.notSearched(text)) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
           if (pick === null || pick > 3) return false;
           if (choice && early()) return true;
+          if (pick === 1 && state.farther) { tooFarAway(); return done(); }
           next('why', pick === 1 ? 'place' : pick === 2 ? 'salary' : 'work'); ask(prompt()!); return done();
         }
         return searchAgain(text);
@@ -813,9 +826,9 @@ export function createGuided(c: GuidedContext) {
     const terms = await c.offerTerms(), plan = terms && text.length < 60 ? grammar.planNamed(text, { trial: terms.trial.priceEgp, month: terms.month?.priceEgp ?? null }) : null;
     if (terms && plan && !/[?؟]/u.test(text)) { setPlan(plan); await toMethod(say.chosenPlanAr(terms, plan)); return done(); }
     if (terms && grammar.paywallIntent(text) === 'price' && s().awaiting !== 'reason' && !grammar.budgetObjection(text)) { ask(`${say.priceAr(terms, f())}\n\n${prompt()}`); return done(); }
+    if (cannotGo(text) && (g().farther || hear.tooFar(text))) { if (g().farther) tooFarAway(); else { c.go('job_search'); next('why', 'place'); ask(say.askOtherPlaceAr(f())); } return done(); }
     if (hear.wantsNone(text) || grammar.jobsComplaint(text)) { toWhy(); return done(); }
     if ((grammar.nextStepsRequest(text) || grammar.paywallIntent(text) === 'how') && !grammar.asksHiringGuarantee(text)) { ask(`${say.stepsAr(f())}\n\n${prompt()}`); return done(); }
-    if (hear.tooFar(text) && !searchChoices(text).place) { c.go('job_search'); next('why', 'place'); ask(say.askOtherPlaceAr(f())); return done(); }
     // «هدوّر بنفسي على جوجل» (#172) is a no, not a search for us to run.
     if (grammar.searchesAlone(text)) return false;
     const { field, place } = searchChoices(text);
@@ -889,7 +902,7 @@ export function createGuided(c: GuidedContext) {
       if (await c.answerByAi(text)) return true;
       if (!hear.isQuestion(text)) { await answer(text); return true; }
     }
-    if (state.step === 'ask' && text && !hear.isQuestion(text)) {
+    if ((state.step === 'ask' || state.step === 'why' && (state.ask === 'work' || state.ask === 'place')) && text && !hear.isQuestion(text)) {
       const need = missing(), lost = state.ask ?? need[0];
       if (lost === 'work' && s().unknownCount > 0) { toClosed(null); return true; }
       if (lost === 'work' || lost === 'place') { await c.unknown(lost === 'work' ? say.askWorkAgainAr(f()) : say.askPlaceAgainAr(f()), FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true; }
