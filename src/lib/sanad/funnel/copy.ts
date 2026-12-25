@@ -321,7 +321,8 @@ export const howItWorksAr = (offer: OfferTerms | null): string => offer ? [
   '', optionsAr(offer, true), startPromptAr(offer),
 ].join('\n') : HOW_IT_WORKS;
 /** «تمام» under two offers says yes to neither: one short question before the payment details. */
-export const choosePlanAr = (offer: OfferTerms): string => `تمام 👌 تبدأ بأنهي واحدة؟\n${optionsAr(offer, true)}\nابعت 1 أو 2 وهبعتلك طريقة الدفع.`;
+export const CHOOSE_PLAN = 'تمام 👌 تبدأ بأنهي واحدة؟';
+export const choosePlanAr = (offer: OfferTerms): string => `${CHOOSE_PLAN}\n${optionsAr(offer, true)}\nابعت 1 أو 2 وهبعتلك طريقة الدفع.`;
 /** Under a reply at the offer that is not an answer (a greeting, «انت روبوت؟»). */
 export const paywallMenuAr = (offer: OfferTerms | null): string => offer
   ? `لو عندك سؤال اكتبه وهجاوبك، ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;

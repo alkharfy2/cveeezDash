@@ -1,5 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
+import { decideReply, SENT_KEPT, type OpenAsk, type SentAsk } from '../funnel/open-ask';
+import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 import { planListSent } from '../plans/store';
 import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
@@ -52,6 +54,10 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   text: string; ownerSeq: number; killGeneration?: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
+  /** The step this turn left them in, and the question the text ends with (funnel/open-ask.ts). Absent on entries queued before 2026-12-26. */
+  stage?: string; ask?: OpenAsk;
+  /** The question was taken off: it is on their screen already, or a newer one follows. What is left asks nothing. */
+  askDropped?: 'on_screen' | 'newer';
   /** An automatic retry finished it: it may have waited for a session, and nobody is woken for it. */
   dayOnly?: boolean;
   /** Why it waits or ended. */
@@ -85,6 +91,8 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
   return { replyDailyCap, proactiveSubCap: number('proactiveSubCap', 30, 30),
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
+/** They wrote again and that message is not read yet: a question waits this long for its reply, which may answer it. The message's own worker sends both. */
+const NEWER_MESSAGE_MS = 25_000;
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
 const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, PICK_METHOD_AGAIN]);
 /** A reply proves a question was shown only to the person it answered. Entries queued before 2026-12-23 carry no subject: they count while
@@ -136,9 +144,13 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
   const refFor = (entry: SanadOutboxEntry) => collection.doc(entry.id);
   const gatewayFor = (entry: SanadOutboxEntry) => db.collection('gateway_conversations').doc(entry.gatewayConversationId);
   const dailyFor = (entry: SanadOutboxEntry, day = outboxCairoDay(deps.now())) => db.collection('sanad_outbox_daily').doc(`${entry.convId}_${day}`);
-  let configDoc: DocumentData = { replyDailyCap: 300 };
-  try { configDoc = (await db.doc('sanad_config/gateway').get()).data() ?? {}; }
-  catch { sanadLog.error('gateway-dispatch', 'gateway config unreadable; using safe defaults'); }
+  const [configDoc, recovering, unmirrored] = await Promise.all([
+    db.doc('sanad_config/gateway').get().then((snap): DocumentData => snap.data() ?? {}, (): DocumentData => {
+      sanadLog.error('gateway-dispatch', 'gateway config unreadable; using safe defaults'); return { replyDailyCap: 300 };
+    }),
+    // Every query here is bounded and selects only live work: the outbox keeps every sent entry, so a scan of
+    // all 'sent' entries would grow with history on every webhook and every tick.
+    scope(collection.where('status', '==', 'sending')).limit(50).get(), scope(collection.where('mirrorPending', '==', true)).limit(50).get()]);
 
   // Every transition of a claimed entry is conditional on the exact lease owner.
   async function finish(entry: SanadOutboxEntry, owner: string, patch: DocumentData, handoff = false, expiredOnly = false) {
@@ -156,7 +168,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const proofRef = db.collection('sanad_conversations').doc(entry.convId);
       const proofDoc = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data() : null, proofState = proofDoc?.state;
       if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
-      if (proofState) {
+      if (proofState && !entry.askDropped) {
         const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text,
           sameSubject(entry, proofDoc!));
         if (Object.keys(proof).length) tx.update(proofRef, proof);
@@ -213,9 +225,6 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
     });
     if (succeeded) counts.mirrored++;
   }
-  // Every query below is bounded and selects only live work: the outbox keeps every sent entry, so a scan of
-  // all 'sent' entries would grow with history on every webhook and every tick.
-  const recovering = await scope(collection.where('status', '==', 'sending')).limit(50).get();
   for (const doc of recovering.docs) {
     if (!withinBudget()) return counts;
     const entry = { ...doc.data(), id: doc.id } as SanadOutboxEntry;
@@ -223,7 +232,6 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       { status: 'needs_review', reason: 'expired_lease' }, true, true)) counts.needsReview++;
   }
   // Mirror retries have a separate lease and can never re-enter the transport path.
-  const unmirrored = await scope(collection.where('mirrorPending', '==', true)).limit(50).get();
   for (const doc of unmirrored.docs) {
     if (!withinBudget()) return counts;
     if (doc.data().mirroredAtMs === undefined) await mirror({ ...doc.data(), id: doc.id } as SanadOutboxEntry);
@@ -257,6 +265,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       // The lifted note is normally sent right after the probe; this is only a short crash-recovery window.
       if (hold?.active || (hold?.liftedAtMs && deps.now() - hold.liftedAtMs < 60 * 60_000)) await alertRestriction({ ...deps, runtime: await deps.runtimeFresh() }, sessionName, hold, !hold.active);
     }
+    // Grows while it runs: see its last line.
     for (const entry of entries) {
       if (stopRun || !withinBudget() || processed >= (opts.limit ?? 50)) return counts;
       if (stoppedSessions.has(entry.session) && entry.kind === 'proactive') continue;
@@ -266,15 +275,17 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         if (!withinBudget()) return counts;
         const owner = randomUUID();
         const claimed = await db.runTransaction(async tx => {
-          const current = (await tx.get(refFor(entry))).data();
+          // Read together: a round trip to Firestore is 150-500 ms here, and one after another they were most of the wait in this queue.
+          // Only live siblings: a conversation's whole outbox history must not be read on every claim.
+          const [entrySnap, sessionSnap, ...live] = await Promise.all([tx.get(refFor(entry)), tx.get(db.doc(`gateway_sessions/${entry.session}`)),
+            ...['queued', 'sending'].map(status => tx.get(collection
+              .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status)))] as const);
+          const current = entrySnap.data();
           if (current?.status !== 'queued') return false;
-          const hold = (await tx.get(db.doc(`gateway_sessions/${entry.session}`))).data()?.sanadRestriction as RestrictionHold | undefined;
+          const hold = sessionSnap.data()?.sanadRestriction as RestrictionHold | undefined;
           const restrictionReleased = hold && ['reachout_timelock', 'message_capped'].includes(current.reason)
             && (!hold.active || hold.endsAtMs <= deps.now());
           if (!(current.notBeforeMs <= deps.now()) && !restrictionReleased) return false;
-          // Only live siblings: a conversation's whole outbox history must not be read on every claim.
-          const live = await Promise.all(['queued', 'sending'].map(status => tx.get(collection
-            .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status))));
           if (live.flatMap(snap => snap.docs).some(d => {
             const sibling = d.data();
             // Held for the morning (and for nothing else): it does not hold back what they are waiting for now.
@@ -288,20 +299,28 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           return true;
         });
         if (!claimed) { counts.held++; break; }
-        let held = false;
+        let held = false, again = false;
         // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
-        async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean; providerHold: boolean } | null> {
-          const freshRuntime = await deps.runtimeFresh();
+        // `final`: the text is already with the transport, so a change of it starts this entry over.
+        async function check(reserve: boolean, documentSubjectId?: string, final = false): Promise<{ conversation: DocumentData; dryRun: boolean; providerHold: boolean } | null> {
+          const [freshRuntime, sessionDoc] = await Promise.all([deps.runtimeFresh(), db.collection('sanad_gateway_sessions').doc(entry.session).get()]);
           if (!freshRuntime.enabled || freshRuntime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
           }
-          const session = (await db.collection('sanad_gateway_sessions').doc(entry.session).get()).data();
+          const session = sessionDoc.data();
           if (!parseGatewaySessions(env).has(entry.session) || !['live', 'transfer_only'].includes(session?.mode)) {
             await finish(entry, owner, { status: 'queued', reason: 'session_off' });
             stoppedSessions.add(entry.session); held = true; return null;
           }
+          const asks = entry.kind === 'reply' && !entry.control && !entry.document && !entry.preview && !entry.kitApplicationId;
           const result = await db.runTransaction(async tx => {
-            const conversation = (await tx.get(gatewayFor(entry))).data();
+            const [conversationSnap, killed, gatewaySessionSnap, healthSnap, entrySnap, queuedSnap, workSnap] = await Promise.all([
+              tx.get(gatewayFor(entry)), readCustomerKill(db, entry.convId, tx, entry), tx.get(db.collection('gateway_sessions').doc(entry.session)),
+              tx.get(db.collection('gateway_number_health').doc(entry.session)), tx.get(refFor(entry)),
+              asks ? tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', 'queued')) : null,
+              asks && entry.ask ? tx.get(db.collection(SANAD_GATEWAY_WORK_COLLECTION).where('gatewayConversationId', '==', entry.gatewayConversationId)
+                .where('status', '==', 'pending')) : null]);
+            const conversation = conversationSnap.data();
             const staff = !!conversation && isStaffTester(conversation, env);
             const delivery = entry.digestId || entry.summaryId || entry.masterReminderId || entry.kitApplicationId;
             // Reuse this transaction read for reminder validation as well as the live-delivery gate.
@@ -345,11 +364,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             // queued behind it.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchPrompt(entry.text) || isSearchHelp(entry.text))
               && conversation?.lastInboundAt?.toMillis() > triggerAtMs) {
-              const later = await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', 'queued'));
-              if (later.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs)) reason = 'prompt_superseded';
+              if (queuedSnap?.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs)) reason = 'prompt_superseded';
             }
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
-            if (!reason && await readCustomerKill(db, entry.convId, tx, entry)) reason = 'customer_killed';
+            if (!reason && killed) reason = 'customer_killed';
             if (!reason && triggerAtMs <= Math.max(stopAt ?? -1, sanad?.lastStopAtMs ?? -1) && entry.control !== 'stop') reason = 'stopped';
             if (!reason && entry.control !== 'erasure' && (erasedAt !== null && triggerAtMs <= erasedAt
               || entry.kind === 'proactive' && gatewayErasureActive(sanad))) reason = 'erased';
@@ -454,9 +472,26 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const ownsTurn = daily?.turns?.[turn] || heldTurns.has(turn);
             if (!reason && countsProactiveTurn(entry) && !ownsTurn && (daily?.count ?? 0)
               + [...heldTurns].filter(key => !daily?.turns?.[key]).length >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
-            const gatewaySession = !reason ? (await tx.get(db.collection('gateway_sessions').doc(entry.session))).data() : null;
-            const health = !reason ? (await tx.get(db.collection('gateway_number_health').doc(entry.session))).data() : null;
-            const current = (await tx.get(refFor(entry))).data();
+            const gatewaySession = !reason ? gatewaySessionSnap.data() : null;
+            const health = !reason ? healthSnap.data() : null;
+            const current = entrySnap.data();
+            // One live question (Dec 26: «دوس موافق» three times after the yes). Every answer leaves; a question only while it is the one to ask.
+            let dropped: SanadOutboxEntry['askDropped'], rest: string | null = null, proof: SentAsk | null = null, newerMessage = false;
+            if (!reason && asks) {
+              const later = (queuedSnap?.docs ?? []).map(d => ({ ...d.data(), id: d.id }) as SanadOutboxEntry)
+                .filter(other => other.kind === 'reply' && other.turnKey !== entry.turnKey && compare(entry, other) < 0);
+              const decision = decideReply(entry, triggerAtMs, later, sanad?.sent ?? []);
+              if (decision.send === 'rest') {
+                proof = decision.proof; rest = decision.text;
+                if (decision.dropped === 'copy') reason = 'duplicate_prompt';
+                else { dropped = decision.dropped; if (rest === null) reason = 'prompt_superseded'; }
+              } else newerMessage = decision.asks && !!workSnap?.docs.some(d => { const work = d.data() as GatewayWorkItem;
+                return (work.nextAttemptAt ?? 0) <= deps.now() && deps.now() - work.createdAtMs < NEWER_MESSAGE_MS; });
+            }
+            const asked = proof ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data() : null;
+            // The copy they are looking at asked this turn's question: an answer to it counts.
+            const proofPatch = proof && asked?.state ? questionDispatchPatch(asked.state, entry.turnKey, entry.index, proof.atMs, proof.ref, entry.text, sameSubject(entry, asked)) : {};
+            const proveQuestion = () => { if (Object.keys(proofPatch).length) tx.update(db.collection('sanad_conversations').doc(entry.convId), proofPatch); };
             if (current?.status !== 'sending' || current.lease?.owner !== owner || current.lease.untilMs <= deps.now()) return null;
             const reservationRef = current.reservationDay ? dailyFor(entry, current.reservationDay) : null;
             const reservation = reservationRef ? (await tx.get(reservationRef)).data() : null;
@@ -473,7 +508,19 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (reason) {
               releaseReservation();
               if (reason !== 'kit_unavailable' && digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
-              tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true, reason };
+              proveQuestion();
+              tx.update(refFor(entry), { status: 'cancelled', reason, lease: null, ...(dropped ? { askDropped: dropped } : {}) }); return { cancelled: true, reason };
+            }
+            if (newerMessage) {
+              releaseReservation();
+              tx.update(refFor(entry), { status: 'queued', lease: null, reason: 'newer_message' });
+              return { held: true };
+            }
+            const cut = rest !== null && dropped ? { text: rest, askDropped: dropped } : null;
+            if (cut) {
+              proveQuestion();
+              tx.update(refFor(entry), { ...cut, ask: FieldValue.delete(), ...(final ? { status: 'queued', lease: null, reason: 'question_dropped' } : {}) });
+              if (final) { releaseReservation(); return { held: true, cut }; }
             }
             const haltedUntilMs = sanadHealthUntil(health);
             if (haltedUntilMs > deps.now()) {
@@ -532,9 +579,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             // reach the webhook before the post-send transaction commits, and an unrecognised echo would hand the
             // chat to a human (save.ts isSanadEcho).
             if (reserve && !runtime.dryRun) tx.update(gatewayFor(entry), {
-              'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
+              'sanad.lastSendTextHash': textHash(cut?.text ?? entry.text), 'sanad.lastSendAtMs': deps.now(),
             });
-            return { conversation: conversation!, dryRun: runtime.dryRun,
+            return { ...(cut ? { cut } : {}), conversation: conversation!, dryRun: runtime.dryRun,
               providerHold: (health?.haltedUntilMs ?? 0) > deps.now() && haltedUntilMs !== health?.haltedUntilMs };
           });
           if (result && 'cancelled' in result) {
@@ -543,8 +590,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               await masterDeliveryLost(db, entry.convId, entry.document.masterReview, deps.now());
             }
           }
+          if (result && 'cut' in result && result.cut) { Object.assign(entry, result.cut); delete entry.ask; again = final; }
           if (result && 'held' in result) held = true;
-          return result?.conversation ? { conversation: result.conversation, dryRun: result.dryRun, providerHold: result.providerHold } : null;
+          return result && 'conversation' in result && result.conversation ? { conversation: result.conversation, dryRun: result.dryRun, providerHold: result.providerHold } : null;
         }
         let checked: Awaited<ReturnType<typeof check>>;
         try { checked = await check(false); }
@@ -613,7 +661,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 }
                 filePayload.data = Buffer.from(file.bytes).toString('base64');
               }
-              const final = await check(false, documentSubjectId);
+              const final = await check(false, documentSubjectId, true);
               if (!final) return false;
               if (final.dryRun) {
                 await finish(entry, owner, { status: 'queued', reason: 'runtime_dry' }); held = true; return false;
@@ -634,6 +682,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             })()
             : await deps.send(entry.session, address, entry.text, beforeSend);
           if (result !== null && typeof result === 'object') {
+            if (again) continue;
             if (held) counts.held++; else { processed++; entry.status = 'cancelled'; }
             break;
           }
@@ -670,18 +719,19 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         let lifted: RestrictionHold | undefined;
         const sent = await db.runTransaction(async tx => {
           lifted = undefined;
-          const current = (await tx.get(refFor(entry))).data();
-          if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
-          const conversation = await tx.get(gatewayFor(entry));
           const review = entry.document?.masterReview;
           const funnelRef = db.collection('sanad_conversations').doc(entry.convId);
-          const funnel = review || entry.masterReminderId || entry.kind === 'reply' ? (await tx.get(funnelRef)).data() : null;
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
-          const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
+          const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
+          const [entrySnap, conversation, funnelSnap, ackSnap, sessionSnap] = await Promise.all([tx.get(refFor(entry)), tx.get(gatewayFor(entry)),
+            review || entry.masterReminderId || entry.kind === 'reply' ? tx.get(funnelRef) : null, ackRef ? tx.get(ackRef) : null, tx.get(sessionRef)]);
+          const current = entrySnap.data();
+          if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
+          const funnel = funnelSnap?.data() ?? null;
+          const early = ackSnap?.data() as AckIndex | undefined;
           const dailyRef = countsProactiveTurn(entry) ? dailyFor(entry, current.reservationDay) : null;
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
-          const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
-          const restriction = (await tx.get(sessionRef)).data()?.sanadRestriction as RestrictionHold | undefined;
+          const restriction = sessionSnap.data()?.sanadRestriction as RestrictionHold | undefined;
           const immediateAllocation = entry.kitApplicationId && !entry.summaryId && providerMessageId
             ? (await tx.get(db.collection('sanad_allocations').where('applicationId', '==', entry.kitApplicationId).limit(1))).docs[0]?.data() as Allocation | undefined
             : undefined;
@@ -722,7 +772,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) },
               ...(funnel.state.master.deliveryLost ? { 'state.master.deliveryLost': FieldValue.delete() } : {}) });
           }
-          if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
+          if (funnel?.state && !entry.askDropped && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
               providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text,
               sameSubject(entry, funnel));
@@ -733,6 +783,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           if (conversation.exists) tx.update(gatewayFor(entry), {
             'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
             'sanad.lastConfirmedHash': textHash(entry.text), 'sanad.lastConfirmedAtMs': deps.now(),
+            'sanad.sent': [...(conversation.data()?.sanad as GatewaySanadField | undefined)?.sent ?? [], { h: textHash(entry.text), atMs: deps.now(),
+              ...(entry.subjectId ? { subjectId: entry.subjectId } : {}), ...(entry.ask ? { ask: entry.ask } : {}),
+              ...(providerMessageId ? { ref: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } satisfies SentAsk].slice(-SENT_KEPT),
           });
           if (ackRef) tx.set(ackRef, { ...(early ?? { level: 0, levelAtMs: deps.now(), history: [] }),
             entryId: entry.id, session: entry.session, early: false });
@@ -762,6 +815,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         const restriction = (await db.doc(`gateway_sessions/${entry.session}`).get()).data()?.sanadRestriction;
         if (!restriction?.active || (entry.kind === 'reply' && !entry.restrictionQueued)) break;
       }
+      // A reply written while these were on their way could not be claimed by its own dispatcher, and waited for the next tick (up to two minutes).
+      if (entry === entries.at(-1)) entries.push(...(await collection.where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', 'queued').get())
+        .docs.map(d => ({ ...d.data(), id: d.id }) as SanadOutboxEntry).filter(late => !entries.some(one => one.id === late.id)).sort(compare));
     }
   }
   return counts;

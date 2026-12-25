@@ -101,6 +101,9 @@ async function main() {
     await dispatch(1); await inbound(1, 'موافق'); await run(1);
     assert.equal((await conversation(1).get()).data()!.state.stage, 'awaiting_cv');
     assert.equal((await outbox(1)).at(-1)!.text, copy.ASK_CV);
+    // The send queue learns from each reply which step it left them in and which question it ends with (funnel/open-ask.ts).
+    assert.deepEqual((await db.collection('sanad_outbox').where('gatewayConversationId', '==', id(1)).orderBy('createdAtMs').get()).docs.map(d => [d.data().stage, d.data().ask?.topic]),
+      [['routing', 'start'], ['job_search', 'search'], ['consent', 'consent'], ['consent', 'consent'], ['awaiting_cv', 'work']]);
     // (3) PDF bytes go only to the private store, with a committed message pointer.
     const pdf = await inbound(1, '', { type: 'document', hasMedia: true,
       media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
@@ -590,6 +593,28 @@ async function main() {
         assert.equal((await target.work.get()).data()!.status, 'done');
         assert.equal((await outbox(9000)).length, 1, 'repeated ticks process the conversation only once');
       }
+    });
+    await scenario('a message that arrives during a turn is read by the same run, not by the next tick', async () => {
+      await inbound(9100, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
+      const during: Awaited<ReturnType<typeof inbound>>[] = [];
+      await processConversation({ ...deps, fetchMedia: async input => {
+        if (!during.length) { during.push(await inbound(9100, 'محاسب في القاهرة')); await run(9100); }
+        return deps.fetchMedia(input);
+      } }, id(9100));
+      assert.equal(during.length, 1); assert.equal((await during[0].work.get()).data()!.status, 'done');
+    });
+    await scenario('several quick messages: the newest one\'s own worker reads them all together', async () => {
+      const one = await inbound(9200, 'السلام عليكم'), two = await inbound(9200, 'بدوّر على شغل'), status = async (x: typeof one) => (await x.work.get()).data()!.status;
+      const worker = () => processConversation(deps, id(9200), { debounceMs: 1500 });
+      await one.work.update({ createdAtMs: clock - 2000 }); await two.work.update({ createdAtMs: clock - 100 });
+      await worker(); assert.deepEqual([await status(one), await status(two)], ['pending', 'pending'], 'the newest is still inside its own silence');
+      // Its own worker, after that silence.
+      await two.work.update({ createdAtMs: clock - 1500 }); await worker(); assert.deepEqual([await status(one), await status(two)], ['done', 'done']);
+      // Someone who never stops writing is answered in the middle of it.
+      const long = await inbound(9200, 'محاسب'), more = await inbound(9200, 'في القاهرة'); await long.work.update({ createdAtMs: clock - 12_500 }); await more.work.update({ createdAtMs: clock - 50 });
+      await worker(); assert.equal(await status(long), 'done');
+      // The tick asks for no silence.
+      const last = await inbound(9200, 'شكرا'); await last.work.update({ createdAtMs: clock }); await run(9200); assert.equal(await status(last), 'done');
     });
     console.log('Passed gateway worker scenarios 1–11, commit-time takeover and private media');
   } finally {
