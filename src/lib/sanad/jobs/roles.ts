@@ -29,6 +29,7 @@ export const SANAD_ROLE_IDS = [
   'hsp_waiter', 'hsp_chef', 'hsp_cashier', 'hsp_housekeeping', 'srv_cleaner', 'srv_office_boy',
   'trd_production', 'trd_operator', 'trd_electrician', 'trd_mechanic', 'trd_hvac', 'trd_quality', 'trd_plumber', 'trd_carpenter', 'trd_welder',
   'trd_sewing', // #164
+  'trd_weaving', // #165
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
@@ -385,6 +386,8 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   trd_sewing: { id: 'trd_sewing', track: 'trades', queryEn: 'sewing machine operator', queryAr: 'عامل خياطة',
     aliases: ['خياطه', 'خياط', 'ترزي', 'خياطين', 'خياطات', 'ترزيه', 'حياكه', 'سنجر', 'اوفرلوك', 'عامل اوفر', 'عمال اوفر', 'ماكينه اوفر', 'عامل اورليه', 'عمال اورليه', 'عامل كبسون', 'عامل مقص', 'مقصدار', 'تطريز',
       'باترونيست', 'مكواه', 'مكوجي', 'sewing', 'tailor', 'tailors', 'seamstress'] },
+  trd_weaving: { id: 'trd_weaving', track: 'trades', queryEn: 'weaving machine operator', queryAr: 'عامل نسيج',
+    aliases: ['نسيج', 'نساج', 'نساجين', 'عامل غزل', 'عمال غزل', 'غزل ونسيج', 'الغزل والنسيج', 'weaver', 'weavers', 'weaving'] },
   trd_production: { id: 'trd_production', track: 'trades', queryEn: 'production worker', queryAr: 'عامل انتاج',
     aliases: ['production worker', 'production workers', 'production technician', 'factory worker', 'factory workers', 'packing worker', 'packing workers', 'packaging worker', 'packaging workers', 'عامل انتاج', 'عمال انتاج',
       'وعمال انتاج', 'عاملات انتاج', 'عمال الانتاج', 'فني انتاج', 'فنيين انتاج', 'عامل تعبئه', 'عمال تعبئه', 'لعمال تعبئه', 'تعبئه وتغليف', 'تعبئه و تغليف', 'تغليف وتعبئه', 'تغليف و تعبئه', 'عمال مصنع', 'عمال مصانع', 'عمال لمصنع', 'عمال لمصانع',
@@ -415,7 +418,7 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   'mkt_video', 'mkt_design', 'mkt_content', 'mkt_social', 'mkt_digital', 'mkt_general',
   'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_data_entry', 'adm_reception', 'adm_office',
   // Trades, drivers, guards, kitchens and cleaning before warehouses («أمن مخزن», «سائق مخازن»); inside them the named job before the broad one.
-  'trd_electrician', 'trd_hvac', 'trd_quality', 'trd_plumber', 'trd_carpenter', 'trd_welder', 'trd_sewing', 'trd_operator', 'trd_mechanic', 'trd_production',
+  'trd_electrician', 'trd_hvac', 'trd_quality', 'trd_plumber', 'trd_carpenter', 'trd_welder', 'trd_sewing', 'trd_weaving', 'trd_operator', 'trd_mechanic', 'trd_production',
   'drv_heavy', 'drv_delivery', 'drv_driver', 'sec_cctv', 'sec_supervisor', 'sec_guard',
   'hsp_housekeeping', 'hsp_chef', 'hsp_waiter', 'srv_office_boy', 'srv_cleaner',
   'scm_supply_chain', 'scm_logistics', 'scm_procurement', 'scm_warehouse', 'scm_worker',
@@ -580,8 +583,8 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const shortTitle = trade.trim().split(' ').length <= 8;
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
     const track = SANAD_ROLES[id].track;
-    // Whoever repairs the machines does not sew on them.
-    if (id === 'trd_sewing' && / (?:صيانه|ميكانيكي|ميكانيكا|maintenance|mechanic|tailor made) /u.test(t)) return false;
+    // Whoever repairs the machines or runs the factory does not work on them; «غزل البنات» is a sweet.
+    if ((id === 'trd_sewing' || id === 'trd_weaving') && / (?:صيانه|ميكانيكي|ميكانيكا|مدير|غزل (?:ال)?بنات|maintenance|mechanic|manager|tailor made) /u.test(t)) return false;
     if (WORKER_TRACKS.has(track)) return !engineer && trade.includes(aliasWords(a)) && (shortTitle || !SHORT_TITLE_ONLY.has(aliasWords(a).trim()));
     if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(aliasWords(a))) return false;
     if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(aliasWords(a))) return false;
@@ -741,7 +744,7 @@ export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCi
  * Alexandria only for the fields most asked for. 21 a day next to the core 19 and the 14 towns stays inside the providers' monthly quota. */
 export const WORKER_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = [
   ...(['sec_guard', 'drv_driver', 'trd_production', 'hsp_chef', 'hsp_waiter', 'srv_cleaner', 'trd_electrician', 'trd_mechanic', 'drv_delivery', 'hsp_cashier', 'srv_office_boy', 'scm_worker',
-    'trd_hvac', 'trd_sewing'] as const).map(roleId => ({ roleId, cityId: 'greater_cairo' as const })),
+    'trd_hvac', 'trd_sewing', 'trd_weaving'] as const).map(roleId => ({ roleId, cityId: 'greater_cairo' as const })),
   ...(['sec_guard', 'drv_driver', 'trd_production', 'hsp_chef', 'srv_cleaner', 'trd_mechanic', 'trd_sewing'] as const).map(roleId => ({ roleId, cityId: 'alexandria' as const })),
 ];
 

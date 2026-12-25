@@ -1,6 +1,6 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
-import { placeMatches } from '../jobs/places';
+import { placeDistance, placeMatches } from '../jobs/places';
 import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority, WORKER_TRACKS,
   type SanadRoleId, type SanadTrack } from '../jobs/roles';
 import { titleAsksEnglish, titleSpecializations } from '../jobs/specializations';
@@ -119,6 +119,8 @@ const workerFields: [Field, (said: Said) => boolean][] = [
   [{ track: 'trades', roleId: 'trd_quality' }, says(['جودة', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص'])],
   // #164. A garment factory by name counts; «ملابس» alone is a shop as often as a factory, so it is asked about.
   [{ track: 'trades', roleId: 'trd_sewing' }, says(['خياطة', 'خياط', 'ترزي', 'ترزى', 'سنجر', 'حياكة', 'مكن اوفر', 'مكنة اوفر', 'اوفرلوك', 'مكواة', 'مكوجي', 'ملابس جاهزة', 'ملابس الجاهزة', 'مصنع ملابس', 'مصانع ملابس', 'مصانع الملابس', 'تصنيع ملابس', 'تصنيع الملابس'])],
+  // #165. After the machines' mechanic and before «مصنع»: «مصنع نسيج» is weaving.
+  [{ track: 'trades', roleId: 'trd_weaving' }, says(['نسيج', 'نساج', 'نساجين', 'غزل ونسيج', 'الغزل والنسيج', 'مصنع غزل', 'مصانع غزل', 'مصانع الغزل'])],
   [{ track: 'trades', roleId: 'trd_production' }, says(['انتاج', 'مشرف تشغيل', 'مصنع', 'مصانع', 'عمال', 'تعبئة', 'تعبة وتغليف', 'تعبة وتغاليف', 'تغليف'])],
   [{ track: 'trades', roleId: null }, says(['فني', 'فنيين', 'صنايعي', 'صنيعي'], OTHER_CRAFT)],
 ];
@@ -412,17 +414,19 @@ function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
 }
 
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
-export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>): SanadMatchJob[] {
+export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>, anywhere = false): SanadMatchJob[] {
   const { field, place } = query;
   const exact = (job: SanadMatchJob) => Number(!query.any && job.roleId === field.roleId);
-  const local = (job: SanadMatchJob) => Number(!!place.governorate && (job.place.governorate === place.governorate || !!job.place.governorates?.includes(place.governorate)));
+  // #165: `anywhere` in Egypt: the governorate must be known, and the nearest comes first.
+  const far = new Map(anywhere ? jobs.map(job => [job.vacancyId, placeDistance(place, job.place)]) : []);
+  const local = (job: SanadMatchJob) => anywhere ? -far.get(job.vacancyId)! : Number(!!place.governorate && (job.place.governorate === place.governorate || !!job.place.governorates?.includes(place.governorate)));
   // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
   const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
   const found = jobs.filter(job => job.eligible && !avoidsJob(query.avoid, job) && roleFits(query, job) && languageFits(query, job)
     && (query.remoteOnly ? isRemoteTitle(job.title) && !job.place.nonEgypt
-      : placeMatches(place, { ...job.place, matched: [] }))
+      : anywhere ? !!far.get(job.vacancyId) : placeMatches(place, { ...job.place, matched: [] }))
     && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title) && !isJobDigest(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
     .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)

@@ -121,9 +121,9 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   const languages = [...new Set([...query.languages ?? [], ...(who?.skills ?? []).filter(skill => skill.startsWith('lang_'))])];
   if (languages.length) query = { ...query, languages };
   const junior = (job: SanadMatchJob) => Number((who?.years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));
-  const search = async (wanted: JobSearch): Promise<JobSuggestion[]> => {
+  const search = async (wanted: JobSearch, anywhere = false): Promise<JobSuggestion[]> => {
     // A few spares: a job hidden by its safety evidence must not shorten the list or empty it.
-    const top = nearbyJobs(wanted, jobs, nowMs, holidays).filter(suits).sort((a, b) => junior(a) - junior(b)).slice(0, FUNNEL_LIMITS.previewItems * 2);
+    const top = nearbyJobs(wanted, jobs, nowMs, holidays, anywhere).filter(suits).sort((a, b) => junior(a) - junior(b)).slice(0, FUNNEL_LIMITS.previewItems * 2);
     const results = await Promise.all(top.map(async job => {
       const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
       if (!proof) return null;
@@ -136,9 +136,12 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   // «مدير مبيعات» in Cairo found nothing while sales posts were open: the rest of the same field comes before «ملقيتش».
   const local = near.length || query.remoteOnly || !query.field.roleId || !KINDRED_ROLES.has(query.field.track) ? near
     : await search({ ...query, field: { track: query.field.track, roleId: null } });
-  if (local.length || query.remoteOnly || query.place.metro === 'greater_cairo') return local;
+  if (local.length || query.remoteOnly) return local;
   // Campaign 2026-12-22: outside Greater Cairo most fields have no vacancy at all. Offer the same field there, and say so.
-  return (await search({ ...query, place: { governorate: null, metro: 'greater_cairo' } })).map(item => ({ ...item, elsewhere: true }));
+  const cairo = query.place.metro === 'greater_cairo' ? [] : await search({ ...query, place: { governorate: null, metro: 'greater_cairo' } });
+  if (cairo.length || query.any) return cairo.map(item => ({ ...item, elsewhere: true }));
+  // #165: the garment and weaving factories are in other towns: people in Cairo were told «ملقيتش» while Sharqia had three.
+  return (await search(query, true)).map(item => ({ ...item, elsewhere: true, farther: true }));
 }
 
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */

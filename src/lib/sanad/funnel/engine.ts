@@ -78,6 +78,8 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** How a finished search is written into the text the analysis reads. */
+const WANTED_LINE = 'بدوّر على شغل. المجال: ';
 /** An automatic (silent, 3-hour) return answers a held message only while it is this fresh. */
 const HELD_REPLAY_MAX_AGE_MS = 24 * 3_600_000;
 /** A suggestion choice sent this soon after the prompt was emitted predates reading it (#92). */
@@ -464,14 +466,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const field = js.field ? js.field.roleId ? ROLE_LABEL_AR[js.field.roleId] : SANAD_TRACK_LABEL_AR[js.field.track]
       : ENTRY_TRACKS.filter(track => !js.excluded?.includes(track)).map(track => SANAD_TRACK_LABEL_AR[track]).join(' أو ');
     const place = js.place?.governorate ? GOVERNORATE_LABEL_AR[js.place.governorate] : js.place?.metro ? METRO_LABEL_AR[js.place.metro] : null;
-    return [`بدوّر على شغل. المجال: ${field}`, place && `المدينة: ${place}`, js.remoteOnly && 'من البيت'].filter(Boolean).join('، ');
+    return [WANTED_LINE + field, place && `المدينة: ${place}`, js.remoteOnly && 'من البيت'].filter(Boolean).join('، ');
   }
   /** The free list and the consent question in ONE message (campaign 2026-12-22: «ابعت كمّل» between them lost most customers).
    * The search itself needs no consent; only a reply to the delivered notice grants the analysis. */
   async function runSearch(hello = ''): Promise<void> {
     const js = s.jobSearch!, query = searchQuery(js)!, offeredBefore = !!js.offeredFor;
     const items = await service('suggestJobs', () => services.suggestJobs?.(query) ?? null, null);
-    delete js.offeredFor; delete js.retry; delete js.remoteNone; delete js.told;
+    delete js.offeredFor; delete js.retry; delete js.remoteNone; delete js.told; delete js.unseen;
     if (!items) { js.retry = true; reply(hello + copy.SEARCH_UNAVAILABLE); return; }
     event('jobs_listed', { field: query.any ? 'any' : query.field.track, count: items.length, remote: !!query.remoteOnly, elsewhere: !!items[0]?.elsewhere });
     const list = hello + copy.jobSuggestionsAr(items, { remoteOnly: query.remoteOnly, any: query.any });
@@ -510,7 +512,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (answer === 'yes') {
       s.unknownCount = 0;
       // «موافق» under the talent-network referral accepts that offer.
-      if (!offered) reply(js.outside && !js.field ? copy.talentReferralAr('cv') : askAgain());
+      if (!offered && js.unseen && searchQuery(js)) await runSearch();
+      else if (!offered) reply(js.outside && !js.field ? copy.talentReferralAr('cv') : askAgain());
       else if (processingReplyIsCurrent()) await grantProcessing(text);
       else toConsent();
       return;
@@ -1658,11 +1661,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Their own field opened since they took another one: the jobs, the price and the paid search follow it. Ways to pay with no account sent yet are asked again after it.
       const roleIds = input.field && s.profile ? chosenRoles(input.field) : [];
       if (s.profile && roleIds.length) {
-        s.profile = { ...s.profile, track: input.field!.track, roleIds }; s.offerSearch = { ...s.offerSearch, field: input.field };
+        s.profile = { ...s.profile, track: input.field!.track, roleIds }; s.offerSearch = { ...s.offerSearch, field: input.field, unseen: true };
         if (s.payment && !s.payment.method && !s.payment.screenshotAsked && !offer) { s.payment = null; s.planAsked = false; s.awaiting = null; }
       }
-      // Still searching: their answer may name the city only.
-      else if (input.field && !s.profile && s.stage === 'job_search') s.jobSearch = { ...s.jobSearch, field: input.field };
+      // Still searching, or asked for their experience after another field's list: their answer may name the city only, and nothing of this field was shown yet.
+      else if (input.field && !s.profile && ['job_search', 'awaiting_cv'].includes(s.stage)) {
+        const { offeredFor: _offered, any: _any, remoteOnly: _remote, remoteNone: _none, outside: _outside, retry: _retry, told: _told, ...known } = s.jobSearch ?? {};
+        s.jobSearch = { ...known, field: input.field, unseen: true }; s.fieldPick = false;
+        s.cvDraft = s.cvDraft?.split('\n').filter(line => !line.startsWith(WANTED_LINE)).join('\n') || null;
+        go('job_search');
+      }
       if (offer?.method) showMethods({ ...offer, text: input.text }); else reply(input.text);
       event('offer_reminded'); return finish();
     }
@@ -2085,7 +2093,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.offerSearch = { ...s.offerSearch, field: named }; s.awaiting = null;
         remember(text, copy.ASK_JOB_PLACE, true); return say(copy.ASK_JOB_PLACE);
       }
-      const sameSearch = !out && !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !named && grammar.routingIntent(text) !== 'job');
+      const sameSearch = !s.offerSearch?.unseen && !out && !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !named && grammar.routingIntent(text) !== 'job');
       if (where && !sameSearch) {
         s.awaiting = null; s.offerSearch = { ...(field ? { field } : {}), ...(place ?? s.offerSearch?.place ? { place: place ?? s.offerSearch?.place } : {}) };
         // The lists after payment follow the profile: a field named now replaces one they no longer want at all.
@@ -2510,7 +2518,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (!chosenRoles(field).length) { reply(copy.PICK_FIELD_PRO); break; }
         s.wantedField = field; s.fieldPick = false;
         if (useWantedField()) { s.cvDraft = null; showCard(); go('card'); event('card_shown'); }
-        else { keepDraft(`بدوّر على شغل. المجال: ${SANAD_TRACK_LABEL_AR[field.track]}`); reply(copy.ASK_EXPERIENCE); }
+        else { keepDraft(WANTED_LINE + SANAD_TRACK_LABEL_AR[field.track]); reply(copy.ASK_EXPERIENCE); }
         break;
       }
       if (m.kind === 'text') {

@@ -10,7 +10,7 @@ import { initialFunnelState, step } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import type { OfferTerms } from '../sanad/plans/config';
 import type { PaymentMethod } from '../sanad/plans/types';
-import type { ExtractedProfile, FunnelInput, FunnelServices, FunnelState, InboundKind, StepResult } from '../sanad/funnel/types';
+import type { ExtractedProfile, FunnelInput, FunnelServices, FunnelState, InboundKind, JobSearch, StepResult } from '../sanad/funnel/types';
 
 const OFFER = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } } as OfferTerms;
 const METHODS: PaymentMethod[] = [{ id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000001' }, { id: 'instapay', labelAr: 'انستا باي', textAr: 'حوّل {amount} على test@instapay' }];
@@ -33,7 +33,7 @@ const services = (shop: Shop): FunnelServices => ({
 
 const START = Date.UTC(2026, 11, 24, 9, 0);
 class Chat {
-  state: FunnelState; last!: StepResult; now = START; private n = 0;
+  state: FunnelState; last!: StepResult; now = START; readonly searched: JobSearch[] = []; private n = 0;
   constructor(public shop: Shop = {}) {
     const s = this.state = initialFunnelState({ nowMs: START - 60_000 }); s.stage = 'card'; s.consent = { version: 'consent-v1', atMs: START - 50_000, inboundId: 'consent', reply: '1' };
     s.cardQuestion = { atMs: START - 40_000, inboundId: 'card', sentAtMs: START - 39_000 };
@@ -46,9 +46,9 @@ class Chat {
     return this.turn({ kind: 'inbound', adLead: false, message: { id, atMs: this.now, text, kind, file: kind === 'text' ? null : { fileId: `f-${id}`, mimeType: 'image/jpeg', bytes: 1000 } as never } }, id);
   }
   async remind(): Promise<this> { this.now += 3_600_000; return this.turn({ kind: 'offer_reminder', reminderId: 'list', atMs: this.now }, 'offer_list'); }
-  private async turn(input: FunnelInput, key: string): Promise<this> {
+  async turn(input: FunnelInput, key: string): Promise<this> {
     const frozen = structuredClone(this.state), before = this.state;
-    this.last = await step(this.state, input, services(this.shop)); assert.deepEqual(before, frozen, 'step never changes its input');
+    this.last = await step(this.state, input, { ...services(this.shop), suggestJobs: async query => { this.searched.push(structuredClone(query)); return items; } }); assert.deepEqual(before, frozen, 'step never changes its input');
     this.state = structuredClone(this.last.state);
     this.last.replies.forEach((r, index) => { if (r.kind !== 'text') return;
       assert.ok(r.text.trim() && !/undefined|null|NaN/u.test(r.text), r.text);
@@ -131,6 +131,21 @@ async function main() {
     ['subscriber', s => { s.paid = { activationId: 'a', atMs: START, by: 'staff' }; }], ['«امسح بياناتي» is open', s => { s.pendingControl = { kind: 'erasure', resumeStage: 'paywall', atMs: START } as never; }]] as [string, (s: FunnelState) => void][]) {
     c = await Chat.atOffer(); prepare(c.state); const stage = c.state.stage; await c.remind(); assert.equal(c.last.replies.length, 0, name); assert.equal(c.state.stage, stage, name);
   }
+  // #165: «the field you asked for is open, write it and your city». Whatever they had seen before was another field, so the answer is a list, with the city alone too.
+  const opened = 'المجال بقى متاح. اكتبلي «خياطة» ومعاها مدينتك', sewing = { track: 'trades', roleId: 'trd_sewing' } as const, giza = { governorate: 'giza', metro: 'greater_cairo' } as const;
+  const tell = async (prepare: (s: FunnelState) => void) => { const chat = await Chat.atOffer(); prepare(chat.state); chat.now += 3_600_000;
+    await chat.turn({ kind: 'offer_reminder', reminderId: 'opened', atMs: chat.now, text: opened, field: sewing }, 'offer_opened'); assert.equal(chat.text, opened); return chat; };
+  const searching = (s: FunnelState) => { s.stage = 'job_search'; s.profile = null; s.consent = null; s.offerQuestion = null; s.jobSearch = { field: { track: 'services', roleId: 'srv_cleaner' }, place: giza, offeredFor: 'services', outside: true } as never; };
+  const describing = (s: FunnelState) => { s.stage = 'awaiting_cv'; s.profile = null; s.offerQuestion = null; s.jobSearch = null; s.fieldPick = true; s.cvDraft = 'بدوّر على شغل. المجال: خدمة عملاء وكول سنتر، المدينة: الجيزة\nخبرة ٣ سنين على ماكينة سنجر'; };
+  for (const [name, prepare, answers] of [['a list of another field on the screen', searching, ['خياطة الجيزة', 'خياطة', 'الجيزة', 'تمام']], ['asked for their experience', describing, ['خياطة الجيزة', 'الجيزة']],
+    ['at the offer, their own city', (s: FunnelState) => { s.profile = { ...s.profile!, governorate: 'giza' }; }, ['خياطة الجيزة', 'خياطة', 'الجيزة']]] as const) for (const said of answers) {
+    c = await tell(prepare); await c.say(said); assert.match(c.text, /▪️ محاسب — شركة — القاهرة/u, `${name}: ${said} → ${c.text}`);
+    assert.deepEqual(c.searched.at(-1)?.field, sewing, `${name}: ${said}`);
+  }
+  c = await tell(describing); await c.say('خياطة الجيزة'); assert.equal(c.state.stage, 'awaiting_cv'); assert.deepEqual(c.state.wantedField, sewing);
+  assert.equal(c.state.cvDraft, 'بدوّر على شغل. المجال: خياطة وملابس جاهزة، المدينة: الجيزة\nخبرة ٣ سنين على ماكينة سنجر\nخياطة الجيزة', 'the old field is gone from what the analysis reads, their experience is not');
+  // Shown once, their own city is again what it always was at the offer: no new search.
+  c = await tell(s => { s.profile = { ...s.profile!, governorate: 'giza' }; }); await c.say('الجيزة'); const times = c.searched.length; await c.say('الجيزة'); assert.equal(c.searched.length, times);
   assert.ok(copy.isOfferQuestion(copy.OFFER_REMINDER)); assert.equal(copy.offerVersion(copy.OFFER_REMINDER), 'choice');
   console.log('✓ Sanad stays with the customer; money, a crisis and subscribers wait for a person; the written offer opens the payment');
 }

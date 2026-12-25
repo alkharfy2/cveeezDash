@@ -34,7 +34,7 @@ export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   hsp_waiter: 'ويتر وباريستا', hsp_chef: 'شيف وطباخ', hsp_cashier: 'كاشير', hsp_housekeeping: 'هاوس كيبنج واستيوارد',
   srv_cleaner: 'عامل نظافة', srv_office_boy: 'عامل بوفيه وأوفيس بوي',
   trd_production: 'عامل إنتاج وتعبئة', trd_operator: 'مشغل ماكينات', trd_electrician: 'فني كهرباء', trd_mechanic: 'فني صيانة وميكانيكا',
-  trd_hvac: 'فني تكييف وتبريد', trd_quality: 'مراقب جودة', trd_plumber: 'سباك', trd_carpenter: 'نجار', trd_welder: 'لحام وحداد', trd_sewing: 'خياطة وملابس جاهزة',
+  trd_hvac: 'فني تكييف وتبريد', trd_quality: 'مراقب جودة', trd_plumber: 'سباك', trd_carpenter: 'نجار', trd_welder: 'لحام وحداد', trd_sewing: 'خياطة وملابس جاهزة', trd_weaving: 'غزل ونسيج',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',
