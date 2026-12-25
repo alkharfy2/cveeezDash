@@ -125,6 +125,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'sanad-plans',       label: 'sidebar.sanad_plans',       icon: Wallet,        href: '/dashboard/sanad/plans' },
     { id: 'sanad-gateway',     label: 'sidebar.sanad_gateway',     icon: Smartphone,    href: '/dashboard/sanad/gateway' },
     { id: 'sanad-supply',      label: 'sidebar.sanad_supply',      icon: Briefcase,     href: '/dashboard/sanad/supply' },
+    { id: 'sanad-talent',      label: 'sidebar.sanad_talent',      icon: Users,         href: '/dashboard/sanad/talent' },
     { id: 'sanad-tailor',      label: 'sidebar.sanad_tailor',      icon: FileText,      href: '/dashboard/sanad/tailor' },
     { id: 'sanad-allocations', label: 'sidebar.sanad_allocations', icon: Shuffle,       href: '/dashboard/sanad/allocations' },
     { id: 'sanad-daily',       label: 'sidebar.sanad_daily',       icon: CalendarClock, href: '/dashboard/sanad/daily' },

@@ -30,6 +30,11 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
 export const CONSENT_NOTICE_VERSION = 'consent-v4';
+/** The notices that also said «your file goes to companies that hire, and a nameless summary shows on cveeez.net».
+ * A yes to an older notice (v2–v4: «used only to find you work») never puts anybody in the talent pool. */
+export const SHARING_NOTICE_VERSIONS = ['consent-v5', 'consent-v5-file', 'consent-v5-details'] as const;
+export const sharesWithEmployers = (version: string | null | undefined): boolean =>
+  (SHARING_NOTICE_VERSIONS as readonly string[]).includes(version ?? '');
 export const APPLY_CONSENT_VERSION = 'apply-v1';
 export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 

@@ -33,11 +33,14 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_send_state`, `sanad_outbox_daily`, `sanad_alerts`, `sanad_customer_kills`, `sanad_review_log`.
 - `sanad_file_access`: server-only private handoff file access proof (staff uid, file id, link/read action, `atMs` and an optional hashed conversation key; no file content). Deleted after 30 days by the daily Sanad purge, in batches of 200 up to 1,000 per run, subject to the cron deadline. No client or MCP reads/writes.
 - `sanad_review_accesses`: server-only reviewer detail access proof (staff uid, application id, subject id, `atMs`; no CV content). Kept for 30 days independently of customer erasure/inactivity. The daily Sanad purge deletes rows older than 30 days in batches of 200, up to 1,000 per run, subject to the cron deadline; a backlog waits for subsequent runs. Records detail access and any PDF link issuance, not actual PDF downloads. No client or MCP reads/writes.
+- `sanad_talent_shares`: which people were sent to which company (company and job title typed by staff, conversation/subject ids, staff uid, time). Kept so «مين خد بياناتي؟» always has an answer, also after an erasure.
+- `sanad_talent_optouts`: taken out of the talent pool by staff (conversation id, subject id, staff uid, time).
 - `sanad_oauth_events` (email domain only), `sanad_file_subjects`.
 - `sanad_suppressed_inboxes`: keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decision uid/time. A report holds only the reporting customer; staff confirmation blocks globally within the document's scope; release clears all holds. No customer content.
 
 **Business records** — kept for accounting and the guarantee. They hold no CV or message text:
 - `sanad_subscriptions`, `sanad_activations`, `sanad_seats`, `sanad_budget`, `sanad_subscription_ops` (manual-extension replay guard: no customer content).
+- `sanad_talent_requests`: a company asked for candidates on cveeez.net (its own contact, the job, and the ids of the cards it chose).
 - `sanad_allocations`: the application log the brief requires (G15).
 - The cap ledgers `sanad_alloc_vacancy`, `sanad_alloc_employer`, `sanad_alloc_inbox` and `sanad_alloc_customer_day`.
 
