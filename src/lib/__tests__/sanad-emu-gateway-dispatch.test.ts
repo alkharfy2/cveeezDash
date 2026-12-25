@@ -358,8 +358,8 @@ async function main() {
       duringSend = async () => { duringSend = null; clock += 100; late = await queue(wire, 1, says(CONSENT_NOTICE, clock)); };
       await wire.run(); assert.equal((await read(late!)).status, 'sent');
       // The question is on their screen already: the copy is dropped, and the one they are reading proves this turn's question, so «1» counts.
-      const notice = await seed(says(CONSENT_NOTICE, clock)), copy = await queue(notice, 1, says(CONSENT_NOTICE, clock + 1));
-      await notice.conv.update({ 'state.processingNotice': { atMs: clock + 1, inboundId: `turn-${clock + 1}`, index: 0, version: openAsk(CONSENT_NOTICE)!.version, sentAtMs: null } });
+      const notice = await seed(says(CONSENT_NOTICE, clock - 2)), copy = await queue(notice, 1, says(CONSENT_NOTICE, clock - 1));
+      await notice.conv.update({ 'state.processingNotice': { atMs: clock - 1, inboundId: `turn-${clock - 1}`, index: 0, version: openAsk(CONSENT_NOTICE)!.version, sentAtMs: null } });
       before = sendCount; await notice.run(); assert.equal(sendCount, before + 1); assert.equal((await read(copy)).reason, 'duplicate_prompt');
       const proven = (await notice.conv.get()).data()!.state.processingNotice, first = await notice.data();
       assert.equal(proven.firstSentAtMs ?? proven.sentAtMs, first.sentAtMs); assert.equal(proven.messageRef, gatewayMessageRef(session, first.providerMessageId, env));

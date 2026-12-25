@@ -3,6 +3,7 @@ import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { decideReply, SENT_KEPT, type OpenAsk, type SentAsk } from '../funnel/open-ask';
 import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 import { planListSent } from '../plans/store';
+import { searchStep } from '../funnel/guided-copy';
 import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
@@ -362,9 +363,11 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             )) reason = 'prompt_superseded';
             // Campaign 2026-12-22: the customer already sent the field or the city this question asks for, and its answer is
             // queued behind it.
-            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchPrompt(entry.text) || isSearchHelp(entry.text))
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchPrompt(entry.text) || isSearchHelp(entry.text) || searchStep(entry.text))
               && conversation?.lastInboundAt?.toMillis() > triggerAtMs) {
-              if (queuedSnap?.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs)) reason = 'prompt_superseded';
+              // The guided chat (#171) says all it knows each time, so only another of its steps stands for this one.
+              if (queuedSnap?.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs
+                && (!searchStep(entry.text) || searchStep(String(d.data().text ?? ''))))) reason = 'prompt_superseded';
             }
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
             if (!reason && killed) reason = 'customer_killed';

@@ -167,8 +167,8 @@ function fieldOf(text: string): Field | undefined {
 
 // «غير التسويق والمبيعات», «مش عاوزة مبيعات», «مبيعات لا» (campaign 2026-12-22: they got sales and marketing jobs).
 const NEGATOR = /(^| )و?(?:مبعرفش|مابعرفش|ما بعرفش|معرفش|مليش|ماليش|غير|بدون|بلاش|بره|برا|بعيد عن|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|هينفع))?)(?: (?:في|ف|مجال|شغل|حاجه|اي|خالص|نهائي|فيها|فيه|اشتغل|اشتغلت|يكون|تكون))*((?: \S+){1,4})/gu;
-function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
-  const excluded = new Set<SanadTrack>();
+function splitNegated(text: string): { rest: string; excluded: SanadTrack[]; roleIds: SanadRoleId[] } {
+  const excluded = new Set<SanadTrack>(), roleIds = new Set<SanadRoleId>();
   const strip = (list: string[]): number => {
     let used = 0;
     while (used < list.length) {
@@ -178,7 +178,7 @@ function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
       const hit = single ?? pair;
       // «غير المحاماه سكرتارية»: the next field belongs to the exclusion only when «و» or «أو» joins it.
       if (!hit || used > 0 && !/^و/u.test(list[used]) && !['و', 'او', 'ولا'].includes(list[used - 1])) break;
-      excluded.add(hit.track); used += single ? 1 : 2;
+      excluded.add(hit.track); if (hit.roleId) roleIds.add(hit.roleId); used += single ? 1 : 2;
     }
     return used;
   };
@@ -192,7 +192,7 @@ function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
     const list = trailing[1].split(' ').filter(w => w !== 'لا'), used = strip(list.length === 2 && fieldOf(list[1]) ? list.slice(1) : list);
     if (used) rest = rest.slice(0, trailing.index).trim();
   }
-  return { rest, excluded: [...excluded] };
+  return { rest, excluded: [...excluded], roleIds: [...roleIds] };
 }
 
 /** The words say which job is wanted: field, place, exclusion, home work, any work or a first job. */
@@ -211,12 +211,14 @@ export function startsWithJobDetails(input: string): boolean {
 
 export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place' | 'languages' | 'arabicOnly'>> {
   excluded?: SanadTrack[]; abroad?: boolean;
+  /** «بوفيه بس مش نظافة»: one job of the field they want is turned down, not the field. */
+  notRoles?: SanadRoleId[];
 }
 export function searchChoices(input: string): SearchChoices {
   // «مدنيه بدر» is the city of Badr, not civil engineering (campaign 2026-12-22).
   const text = stripContacts(input).replace(/(^|\s)(?:ال)?(?:مرتبات|رواتب)(?=\s+(?:\S+\s+)?(?:كام|بكام|[اإ]يه|قد|قليل[هة]|ضعيف[هة]|وحش[هة]|عالي[هة]|كويس[هة]|حلو[هة]|بتبد[اأ]|بتوصل)(?:\s|[?؟]|$))|(^|\s)(?:كام|[اإ]يه)\s+(?:ال)?(?:مرتبات|رواتب)(?=\s|[?؟]|$)/gu, '$1$2 ').replace(/(^|\s)مدني[هة]\s+(?=(?:ال)?(?:بدر|نصر|سلام|عبور|شروق|رحاب|سادات|عاشر|[اأ]كتوبر|زايد)(?:\s|$))/gu, '$1مدينة ');
   // «المرتبات كام», «المرتبات قليلة» ask about pay; «شغل مرتبات» is the payroll job.
-  const { rest, excluded } = splitNegated(text);
+  const { rest, excluded, roleIds } = splitNegated(text);
   const named = neverField(text) ? undefined : fieldOf(excluded.length ? rest : text);
   const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? workerFieldOf(excluded.length ? rest : text) : named;
   const { place, abroad } = customerPlace(text);
@@ -225,6 +227,10 @@ export function searchChoices(input: string): SearchChoices {
   // «انا مش مندوب انا مدير مبيعات» turns down one job, not the field.
   else if (field?.roleId && field.track === 'sales' && field.roleId !== 'sales_rep' && outdoorWork.test(words(text)) && !coordination.test(words(text))) {
     excluded.splice(excluded.indexOf('sales'), 1); choices.field = { ...field };
+  }
+  else if (field?.roleId && WORKER_TRACKS.has(field.track) && !roleIds.includes(field.roleId) && roleIds.some(id => SANAD_ROLES[id].track === field.track)) {
+    excluded.splice(excluded.indexOf(field.track), 1); choices.field = { ...field };
+    choices.notRoles = roleIds.filter(id => SANAD_ROLES[id].track === field.track);
   }
   // «مبيعات إن دور»: a shop or a showroom, never the street.
   if (choices.field?.roleId === 'sales_rep' && indoorWork(words(text))) choices.field = { ...choices.field, roleId: 'sales_retail' };
@@ -262,7 +268,7 @@ export function ruledOut(text: string, onCard: readonly SanadRoleId[] = []): Avo
   const tracks = searchChoices(outdoor ? said.replace(/(?:^| )(?:و|ال)*مندوب\S*(?: (?:ال)?مبيعات)?(?= |$)/gu, ' ') : text).excluded ?? [];
   if (target && !tracks.includes('sales')) tracks.push('sales');
   // Selling by phone is filed under customer service; «مش عايزة مبيعات» turns it down too.
-  const roleIds: SanadRoleId[] = [...outdoor ? OUTDOOR_ROLES : [], ...target || tracks.includes('sales') ? ['cs_telesales' as const] : [], ...coordination.test(said) ? ['sales_coordinator' as const] : []];
+  const roleIds: SanadRoleId[] = [...outdoor ? OUTDOOR_ROLES : [], ...target || tracks.includes('sales') ? ['cs_telesales' as const] : [], ...coordination.test(said) ? ['sales_coordinator' as const] : [], ...searchChoices(text).notRoles ?? []];
   const english = arabicOnly(text);
   return tracks.length || roleIds.length || english ? { ...(tracks.length ? { tracks } : {}), ...(roleIds.length ? { roleIds } : {}), ...(english ? { english } : {}) } : null;
 }
@@ -419,7 +425,7 @@ const SAYS_FEMALE = new RegExp([
   '(?:^| )و?(?:عايزه|عاوزه|محتاجه)(?: \\S+){0,2} (?:شغل|شغلانه|وظيفه|فرصه|عمل|اشتغل)(?= |$)',
   '(?:^| )(?:انا|اني) (?:ست|بنت|انسه|مدام|سيده|ارمله|مطلقه|خريجه|حاصله|طالبه|متزوجه|متجوزه|ربه|ام|موظفه|عامله|سكرتيره|شغاله|كنت (?:موظفه|عامله|سكرتيره|شغاله|مشرفه|مندوبه|بايعه))(?= |$)',
   '(?:^| )(?:شغل|وظيفه|وظايف|فرصه) (?:للسيدات|للبنات|للستات|سيدات|بنات|ستات)(?= |$)',
-  '^(?:انثي|بنت|انسه|ست|(?:عامله|موظفه) \\S+)$',
+  '^(?:انثي|بنت|انسه|ست|(?:عامله|موظفه) \\S+)$', '(?:^| )(?:ربه|ست) (?:منزل|بيت)(?= |$)',
 ].join('|'), 'u');
 const SAYS_MALE = /(?:^| )(?:انا|اني) (?:راجل|رجل|شاب|ولد|ذكر)(?= |$)|^(?:ذكر|راجل|رجل)$|(?:^| )(?:اديت|خلصت|مخلص|منهي|انهيت|معفي)(?: من)? (?:ال)?(?:جيش|تجنيد|خدمه العسكريه|خدمه عسكريه)(?= |$)/u;
 /** Said in their own words, or null. The masculine is what most people write whoever they are, so «عايز شغل» says nothing. */

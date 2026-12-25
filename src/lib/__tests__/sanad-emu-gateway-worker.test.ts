@@ -595,7 +595,7 @@ async function main() {
       }
     });
     await scenario('a message that arrives during a turn is read by the same run, not by the next tick', async () => {
-      await inbound(9100, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
+      await inbound(9100, 'السلام عليكم'); await run(9100); await inbound(9100, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
       const during: Awaited<ReturnType<typeof inbound>>[] = [];
       await processConversation({ ...deps, fetchMedia: async input => {
         if (!during.length) { during.push(await inbound(9100, 'محاسب في القاهرة')); await run(9100); }

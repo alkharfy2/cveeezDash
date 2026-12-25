@@ -138,6 +138,47 @@ async function theJobs() {
   console.log('✓ the jobs: early numbers, questions about the ad, nothing suitable, far, none, the daily look and the one reminder');
 }
 
+/** A reply waits 15 to 80 seconds for its turn on the number, and people go on writing (the first real customer, 2026-12-25). */
+async function beforeItArrived() {
+  const facts = async () => { const c = chat(); await c.say('السلام عليكم'); await c.say('بوفيه'); await c.say('خبرة 10 سنين'); return c; };
+  const c = await facts(); has(await c.sayUndelivered('القاهرة'), 'الشغل: عامل بوفيه وأوفيس بوي', 'الخبرة: 10 سنين');
+  assert.equal(await c.sayUndelivered('القاهرة'), '', 'the data is on its way: the same words again are no yes to it');
+  assert.equal(c.calls.filter(call => call.name === 'suggestJobs').length, 0);
+  const more = await facts(); await more.sayUndelivered('القاهرة');
+  has(await more.sayUndelivered('لا خليها الجيزة'), 'هدوّرلك بالبيانات دي', 'المكان: الجيزة'); assert.equal(more.calls.filter(call => call.name === 'suggestJobs').length, 0, 'the data again with what they changed, not a search');
+  // The list: the same words, a number or «ولا وظيفة» wait for it; other words are another search, and the list they never saw may come back in it.
+  for (const said of ['القاهرة', 'ولا وظيفة', 'الاولى', 'عمال نظافة']) {
+    const list = chat({ jobs: [[job(1), job(2), job(3)]] }); await list.say('نظافة، سنتين، القاهرة'); has(await list.sayUndelivered('1'), 'دي أقرب'); assert.equal(await list.sayUndelivered(said), '', said);
+    assert.equal(list.state.guided!.step, 'jobs');
+  }
+  const other = chat(); await other.say('نظافة، سنتين، القاهرة'); await other.sayUndelivered('1'); has(await other.say('كاشير في الجيزة'), 'دي أقرب');
+  assert.deepEqual((other.calls.at(-1)!.args[2] as { exclude: string[] }).exclude, []);
+  // «ولا وظيفة» twice: the second is no «نوع الشغل».
+  const none = chat(); await none.say('نظافة، سنتين، القاهرة'); await none.say('1'); has(await none.sayUndelivered('ولا وظيفة'), 'إيه اللي مش مناسب؟'); assert.equal(await none.say('ولا وظيفة'), '');
+  const seen = chat(); await seen.say('نظافة، سنتين، القاهرة'); await seen.say('1'); await seen.say('ولا وظيفة'); has(await seen.say('ولا وظيفة'), '1 للمكان'); has(await seen.say('عايز شغل تاني'), 'أدوّرلك على شغل إيه؟');
+  // The job they chose, said twice, does not skip the price.
+  const twice = chat(); await twice.say('نظافة، سنتين، القاهرة'); await twice.say('1'); has(await twice.sayUndelivered('الوظيفة الأولى'), '250 جنيه'); assert.equal(await twice.say('الوظيفة الأولى'), ''); assert.equal(twice.state.guided!.step, 'offer');
+  // The words of our own lists are the number.
+  for (const said of ['الاختيار الأول', 'رقم الاختيار 1', '1️⃣', 'الاختيار الأول : 1️⃣']) { const closed = chat(); await closed.say('عايز شغل تمريض'); has(await closed.say(said), 'التسجيل مجاني'); }
+  const link = chat(); await link.say('عايز شغل تمريض'); await link.sayUndelivered('1'); assert.equal(await link.say('رقم الاختيار 1'), '', 'the link is on its way');
+  const { c: way } = await toOffer(); await way.say('نبدأ'); has(await way.say('الطريقة التانية'), 'اسمك الثلاثي'); assert.equal(way.state.guided!.method, 2);
+  // One job turned down inside the field they want, and the desk of a clinic.
+  const cleaner = chat(); await cleaner.say('السلام عليكم'); has(await cleaner.say('بوفيه بس مش نظافه'), 'فهمت: عامل بوفيه وأوفيس بوي'); assert.deepEqual(cleaner.state.avoid?.roleIds, ['srv_cleaner']);
+  const clinic = await facts(); await clinic.say('القاهرة'); await clinic.say('1'); await clinic.say('ولا وظيفة'); await clinic.say('3');
+  const desk = await clinic.say('ممكن مع دكتور في عيادة'); has(desk, 'دي أقرب'); lacks(desk, 'مش عندي');
+  assert.equal((clinic.calls.at(-1)!.args[0] as { field: { roleId: string } }).field.roleId, 'adm_reception');
+  // Work Sanad does not search, named after one it does: the first is not called closed.
+  const nurse = await facts(); await nurse.say('القاهرة'); await nurse.say('1'); const no = await nurse.say('عايز شغل تمريض'); has(no, '«تمريض» لسه مش عندي'); lacks(no, 'بوفيه');
+  assert.ok((await chat().say('ربة منزل بدور على شغل اونلاين')).includes('اكتبي'));
+  assert.ok(say.searchStep(desk) && say.searchStep(no)); assert.ok(!say.searchStep(HELLO) && !say.searchStep(say.talentAr(false)));
+  // «اكتر من 20 سنة» is work, not an age; an age the years of work make impossible is dropped.
+  const tailor = chat(); await tailor.say('السلام عليكم'); has(await tailor.say('في الملابس ترزي\nاكثر من  20 سنة\nمحافظة الجيزة'), 'هدوّرلك بالبيانات دي', 'الخبرة: 20 سنة'); assert.equal(tailor.state.guided!.age, undefined);
+  const mixed = chat(); await mixed.say('السلام عليكم'); await mixed.say('كاشير، 20 سنة، الجيزة'); has(await mixed.say('خبرة 20 سنة'), 'الخبرة: 20 سنة'); assert.equal(mixed.state.guided!.age, undefined);
+  // Three photos of one CV get one line.
+  const photos = chat(); await photos.say('السلام عليكم'); has(await photos.send('image'), 'وصلني الملف'); assert.equal(await photos.send('image'), ''); assert.equal(await photos.send('image'), ''); assert.equal(photos.state.cvParts.length, 3);
+  console.log('✓ what they write before our reply reached them');
+}
+
 async function theOffer() {
   const { c, offer } = await toOffer(); lacks(offer, 'ذكاء');
   has(await c.say('هو أنا اللي هدفع؟'), 'أيوه، إنتي اللي بتدفعي لـCVeeez 250 جنيه', '«نبدأ»'); has(await c.say('السعر كام'), 'أسبوع بـ250 جنيه، أو شهر بـ900 جنيه.');
@@ -336,7 +377,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, beforeItArrived, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();
