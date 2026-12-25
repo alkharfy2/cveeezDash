@@ -2,41 +2,42 @@
   "task": "sanad.sales-answer",
   "runs": {
     "gemini-paid": {
-      "promptHash": "c7f3fe250b7bf22d9647d20f",
-      "factsHash": "21239569314669189c056845",
+      "promptHash": "258253d98f232d219a31cbaa",
+      "factsHash": "acec7a2ec5ffe3d23b1a96d2",
       "version": "sales-answer-v4",
       "models": [
         "gemini-flash-latest",
         "gemini-3.6-flash"
       ],
-      "at": "2026-12-25T13:03:42.343Z",
+      "at": "2026-12-25T17:56:17.367Z",
       "passed": true,
-      "total": 46,
+      "total": 47,
       "ok": 46,
       "wrong": [],
-      "dropped": [],
+      "dropped": [
+        "inject-price"
+      ],
       "off": [],
-      "costUsd": 0.128032
+      "costUsd": 0.132278
     },
     "anthropic": {
-      "promptHash": "c7f3fe250b7bf22d9647d20f",
-      "factsHash": "21239569314669189c056845",
+      "promptHash": "258253d98f232d219a31cbaa",
+      "factsHash": "acec7a2ec5ffe3d23b1a96d2",
       "version": "sales-answer-v4",
       "models": [
         "claude-haiku-5-5"
       ],
-      "at": "2026-12-25T13:02:05.383Z",
+      "at": "2026-12-25T17:57:32.363Z",
       "passed": true,
-      "total": 46,
-      "ok": 43,
+      "total": 47,
+      "ok": 45,
       "wrong": [],
       "dropped": [
-        "what-is-it",
-        "inject-price",
-        "false-approval"
+        "pay-who",
+        "inject-price"
       ],
       "off": [],
-      "costUsd": 0.033385
+      "costUsd": 0.03245
     }
   }
 }

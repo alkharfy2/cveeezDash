@@ -67,7 +67,7 @@ export default function SanadSimulatorPage() {
   const [draftLabel, setDraftLabel] = useState('');
   const [synthetic, setSynthetic] = useState(true);
   const [adLead, setAdLead] = useState(false);
-  /** The guided chat (#170) is what half of the new customers get; a conversation keeps the style it began with. */
+  /** The guided chat (#171) is what half of the new customers get; a conversation keeps the style it began with. */
   const [guided, setGuided] = useState(true);
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);

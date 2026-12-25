@@ -50,7 +50,7 @@ export async function loadModelCompare(db: Firestore, scope: 'live' | 'test') {
       models: [...models].map(([by, m]) => ({ by, customers: m.customers.size, answers: m.answers, dropped: m.dropped, toPay: m.toPay.size, paid: m.paid.size })).sort((a, b) => a.by.localeCompare(b.by)) };
   } catch { return null; }
 }
-/** Since then half of the new customers get the guided conversation and half the classic one (DECISIONS #170). Only events that name their style count. */
+/** Since then half of the new customers get the guided conversation and half the classic one (DECISIONS #171). Only events that name their style count. */
 export const CHAT_COMPARE_SINCE_MS = Date.parse('2026-12-25T00:00:00Z');
 export async function loadChatCompare(db: Firestore, scope: 'live' | 'test') {
   try {

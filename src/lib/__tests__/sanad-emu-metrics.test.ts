@@ -188,7 +188,7 @@ async function main() {
     await said('m3', 'ai_answered', 5, { by: 'gemini-paid' }); await said('m3', 'activated', 20); await said('m4', 'ai_answered', 1, { by: 'anthropic' }, { test: true }); await said('m5', 'ai_answered', 1);
     assert.deepEqual(await loadModelCompare(db, 'live'), { sinceMs: MODEL_COMPARE_SINCE_MS, firstSale: { by: 'anthropic', atMs: MODEL_COMPARE_SINCE_MS + 9 * 60_000 }, truncated: false, models: [
       { by: 'anthropic', customers: 1, answers: 1, dropped: 0, toPay: 1, paid: 1 }, { by: 'gemini-paid', customers: 2, answers: 4, dropped: 1, toPay: 0, paid: 1 }] });
-    // The two conversations side by side (#170): an event without a style is an older customer and counts for neither.
+    // The two conversations side by side (#171): an event without a style is an older customer and counts for neither.
     const chat = (convId: string, style: string | null, names: string[], marker = {}) => Promise.all(names.map((name, i) =>
       db.doc(`sanad_funnel_events/${convId}_${i}`).set({ convId, name, atMs: CHAT_COMPARE_SINCE_MS + i, transport: 'gateway', ...(style ? { chat: style } : {}), ...marker })));
     await chat('s1', 'guided', ['started', 'jobs_listed', 'jobs_listed', 'payment_method_sent', 'activated']); await chat('s2', 'guided', ['started']);

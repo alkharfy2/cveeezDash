@@ -23,7 +23,7 @@ export async function runOutageRetries(deps: FunnelTurnDeps, opts: { nowMs: numb
     const col = deps.db.collection('sanad_conversations');
     // Audit Dec 21: the same tick lapses STOP/erasure questions unanswered for 24 h (the engine clears them on any
     // input), so `confirming_control` cannot pause daily lists forever. Both are single-field range queries.
-    // The third is the guided chat's one reminder after the greeting and its daily look for a job they asked to hear about (#170).
+    // The third is the guided chat's one reminder after the greeting and its daily look for a job they asked to hear about (#171).
     const [due, lapsed, nudges] = await Promise.all([
       col.where('state.outageRetry.dueAtMs', '<=', opts.nowMs).orderBy('state.outageRetry.dueAtMs').limit(PAGE).get(),
       col.where('state.pendingControl.atMs', '<=', opts.nowMs - FUNNEL_LIMITS.controlConfirmTtlMs).orderBy('state.pendingControl.atMs').limit(PAGE).get(),

@@ -135,7 +135,7 @@ async function main() {
     // The copy the staff can open is written by the webhook; reading the receipt must not take its place.
     const second = await sms(250); clock += MIN; await inbound(11, '', true); const picture = (await db.collection('gateway_messages').where('conversationId', '==', id(11)).get()).docs.map(d => d.data()).find(m => m.type === 'image')!; assert.deepEqual([picture.sanadHandoffMedia, picture.sanadFileId], [true, undefined]);
     assert.deepEqual(await settle(11), []); await route(11); await activated(11, 250, second);
-    // (12) The guided chat asks for the money before the data is complete (#170): the field comes from the job they chose.
+    // (12) The guided chat asks for the money before the data is complete (#171): the field comes from the job they chose.
     await customer(12); await conversation(12).update({ 'state.style': 'guided', 'state.profile': null, 'state.guided': { step: 'pay', at: 'name', greeted: true, started: true, routed: true, method: 1, cv: { jobs: [] },
       chosen: { vacancyId: 'v1', track: 'accounting', roleId: 'acc_general', ad: {}, titleAr: 'محاسب', employerAr: null, placeAr: 'القاهرة' } } });
     const early = await sms(250); receipt(); await inbound(12, '', true); await settle(12); await route(12); await activated(12, 250, early, 'وصل التحويل ✅ اشتراكك بدأ');

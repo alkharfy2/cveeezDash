@@ -164,7 +164,7 @@ async function main() {
     assert.equal(run.assignments?.find(a => a.convId === test)?.channel, 'kit');
     assert(run.assignments?.every(a => a.employerName === null));
   });
-  await scenario('the job they chose in the guided chat and already have the way to apply for is not given again (#170)', async db => {
+  await scenario('the job they chose in the guided chat and already have the way to apply for is not given again (#171)', async db => {
     const convId = await customer(db), other = await customer(db), chosen = await vacancy(db), next = await vacancy(db), conversation = db.doc(`sanad_conversations/${convId}`);
     const plan = async () => (await loadAllocationSnapshot(db, { nowMs, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: DEFAULT_MATCH_POLICY })).jobs.find(j => j.job.vacancyId === chosen.vacancyId)!.heldBy.live;
     await conversation.update({ 'state.style': 'guided', 'state.guided': { step: 'done', chosen: { vacancyId: chosen.vacancyId, track: 'accounting', roleId: 'acc_general', ad: {}, titleAr: 'محاسب', employerAr: null, placeAr: null } } });

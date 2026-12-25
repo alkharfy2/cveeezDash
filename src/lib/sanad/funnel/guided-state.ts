@@ -1,5 +1,5 @@
 /**
- * The guided conversation (owner, 2026-12-25, DECISIONS #170): one question at a time, the three jobs before anything about
+ * The guided conversation (owner, 2026-12-25, DECISIONS #171): one question at a time, the three jobs before anything about
  * consent or price, and the CV questions asked in the chat before the payment. New customers only, on a share the owner sets
  * (`sanad_config/chat`); everybody else keeps the classic flow in engine.ts.
  */

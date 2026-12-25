@@ -18,7 +18,7 @@ const MAX_ANSWER_CHARS = 480, MIN_ANSWER_CHARS = 8;
 export type SalesAnswerKind = 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | 'discount' | 'refund' | 'down' | 'rejected';
 /** Why the guard dropped a wording: a code for the trace, never the wording itself. */
 export type AnswerRejection = 'invalid_output' | 'form' | 'contact' | 'number' | 'site_or_secret' | 'competitor' | 'payment_method' | 'money_back' | 'not_ours'
-  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day' | 'field_closed';
+  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day' | 'field_closed' | 'not_searched';
 /** `invite` = after this answer the next natural step is to choose a duration; the code adds the line. `by` = the provider that worded it. */
 export interface SalesAnswer { kind: SalesAnswerKind; text: string; invite?: boolean; reason?: AnswerRejection; by?: string }
 export interface SalesQuestion {
@@ -277,6 +277,18 @@ function closesOpenField(sentence: string, input: Pick<SalesQuestion, 'customer'
   return !place && (!!field || SCHOOLING.test(sentence) || /(?:^| )\S{0,3}مجال(?:ك|كم)?(?= |$)/u.test(sentence) && (!!searchChoices(input.question).field || input.customer.some(line => line.startsWith('المجال:'))));
 }
 
+/** What a search never looks at (#170): it goes by field, place and level. «مع الاشتراك بنركز على الوظايف اللي بتوفر سكن» brought a customer who needs a bed to
+ * the payment (2026-12-25), and the paid lists would have been the same ones. What one post says («الوظيفة دي فيها سكن») stays sayable. */
+const NOT_SEARCHED = /(?:^| )[وف]?(?:ال|ب|بال|لل|ل)?(?:سكن(?:ك|كم)?|اقامه|مبيت|مواصلات|مرتب(?:ات|ك|كم)?|راتب|شيفت\S*|مواعيد|تامينات|ساعات (?:ال)?(?:شغل|عمل))(?= |$)/u;
+const SEEKS = /(?:^| )[وف]?(?:(?:[بهح][نا]?|[نا]|[بهح]ي|ي)(?:ركز|دور|بحث|ختار|فلتر|رشح|جيب|راعي|نقي|لاقي)\S*|[بهح]?نوفر\S*|(?:ال|ب)?(?:بحث|تركيز|مراعاه)(?:نا)?|[بهح]?[نا]?اخد\S* (?:\S+ ){0,4}(?:ال)?اعتبار)(?= |$)/u;
+const AS_POSTED = /(?:^| )(?:و)?(?:حسب|مكتوب\S*|مذكور\S*|ب?ت?حدد\S*|بيختلف\S*|بتختلف\S*|قرار|من الشركه|في الاعلان)(?= |$)/u;
+const THEIR_WISH = /(?:^| )(?:ال)?(?:طلب(?:ك|اتك)|شروطك|مواصفاتك|احتياج(?:ك|اتك)|اللي (?:طلبت\S*|عايز\S*|محتاج\S*))(?= |$)/u;
+function claimsToSearch(clause: string, question: string): boolean {
+  const said = tokensOf(clause).join(' ');
+  if (!SEEKS.test(said) || AS_POSTED.test(said) || said.split(' ').some(token => NEGATION.test(token))) return false;
+  return NOT_SEARCHED.test(said) || THEIR_WISH.test(said) && NOT_SEARCHED.test(tokensOf(question).join(' '));
+}
+
 const AFRAID = /نصب|نصاب|حرامي|ضمن|ضمان|حقي|مطمن|اطمن|اثق|ثقه|خايف|قلق|وهمي/u;
 const OPENER = /^\s*(?:و?ده )?حقك(?: (?:طبع[اًـ]*|تمام[اًـ]*|علينا|أكيد|اكيد))*\s*[،,.!]+\s*/u;
 /** The wording as it may be sent, or why not: it left the supplied facts, promised something, named a contact or a competitor, or is not Arabic. */
@@ -304,6 +316,8 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   for (const sentence of fold(checked).split(/[.!؟?\n]/u)) {
     if (recommendsOthers(sentence, nameable)) return rejected('competitor');
     if (sentence.split(/[،,؛;:]/u).some(clause => closesOpenField(clause, input))) return rejected('field_closed');
+    // «بنركز على مجالك، واللي فيه سكن» is one thought.
+    if (sentence.replace(/[،,؛;:]\s*(?=و?(?:اللي|كمان|او|سواء)(?!\p{L}))/gu, ' ').split(/[،,؛;:]| (?:بس|لكن) /u).some(clause => claimsToSearch(clause, fold(input.question)))) return rejected('not_searched');
     // The payment method is the code's own message; an employer called «فودافون» is only a name.
     if ((sentence.match(WALLET) ?? []).some(name => PAYING.test(sentence) || !jobs.includes(name.toLowerCase()))) return rejected('payment_method');
     // The comma stays a word of its own: it ends a thought, and «هتاخد المبلغ، متقلقش» still says the money comes back.

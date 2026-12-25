@@ -141,6 +141,10 @@ export function adQuestion(text: string): AdQuestion | 'contact' | 'payer' | nul
   return has(value, '(?:ال)?(?:عنوان|مكان|مكانها|مكانهم|عنوانها)|فين') && short <= 6 ? 'place' : null;
 }
 
+/** Housing, transport and hours (#170): the search never looks at them, so the wish gets that answer and no promise. */
+export const notSearched = (text: string): boolean => has(loose(text), '(?:و|ب|ل)?(?:ال|لل)?(?:سكن|اقامه|مبيت|مواصلات|مواعيد|شيفت|شيفتات)');
+/** The same wish next to a field or a place: «نظافة في الجيزة فيه سكن». «السكن القاهرة» says where they live. */
+export const alsoWantsHousing = (text: string): boolean => has(loose(text), '(?:و)?(?:فيه|فيها|فيهم|معاه|مع|موفر|متوفر|يوفر|بيوفر|توفر|شامل|يكون|عايز\\S?|عاوز\\S?|محتاج\\S?) (?:ال)?(?:سكن|اقامه|مبيت|مواصلات)');
 export const wantsNone = (text: string): boolean => {
   const value = loose(text);
   return value.split(' ').length <= 9 && !/[?؟]/u.test(text)

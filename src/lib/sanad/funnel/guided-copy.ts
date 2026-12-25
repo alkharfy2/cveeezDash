@@ -1,5 +1,5 @@
 /**
- * Every word of the guided conversation (#170). The owner approved the wording on 2026-12-25; what changes with the customer is only
+ * Every word of the guided conversation (#171). The owner approved the wording on 2026-12-25; what changes with the customer is only
  * how they are addressed: masculine until their own words say they are a woman. No price, number or account is written here: they come from «باقات سند».
  */
 import { mobilesIn, paymentAmountAr, TALENT_LINK } from './copy';
@@ -90,6 +90,7 @@ export const jobsPromptAr = (count: number, far: boolean, f: F): string => count
 export const whichJobAr = (f: F): string => `أنهي وظيفة فيهم؟ ${write(f)} رقمها.`;
 
 export const whyAr = (f: F): string => ['إيه اللي مش مناسب؟', option('الأول', '1️⃣', 'المكان'), option('التاني', '2️⃣', 'المرتب'), option('التالت', '3️⃣', 'نوع الشغل'), '', `${write(f)} الرقم، وهدوّرلك تاني مجانًا.`].join('\n');
+export const notSearchedAr = (paid: boolean): string => `السكن والمواصلات ومواعيد الشغل بيكونوا حسب كل إعلان، ومش بقدر أختار الوظايف بيهم${paid ? '، لا قبل الاشتراك ولا بعده' : ''}.`;
 export const whyPromptAr = (f: F): string => `${write(f)} 1 للمكان، أو 2 للمرتب، أو 3 لنوع الشغل.`;
 
 export const searchDownAr = (f: F): string => `مش قادر أفتح الوظايف دلوقتي. ${write(f)} 1 كمان شوية وهدوّرلك.`;

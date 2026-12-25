@@ -81,7 +81,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   // K1: a killed customer holds no vacancy slot another customer could use.
   const kills = await getAll(subscriptions.map(s => customerKillRef(db, s.convId)));
   const profiles: AllocationProfile[] = [];
-  /** The job they chose in the guided chat (#170), once the way to apply for it was sent: it is not one of the jobs they pay for. */
+  /** The job they chose in the guided chat (#171), once the way to apply for it was sent: it is not one of the jobs they pay for. */
   const hasAlready = new Map<string, string>();
   for (let i = 0; i < subscriptions.length; i++) {
     if (kills[i].data()?.killed === true) continue;

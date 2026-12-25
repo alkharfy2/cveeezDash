@@ -1,4 +1,4 @@
-/** What an ad says about itself, and the duties Sanad may write (#170): read by rules, and missing whenever it is not clearly there. Invented ads. */
+/** What an ad says about itself, and the duties Sanad may write (#171): read by rules, and missing whenever it is not clearly there. Invented ads. */
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { licenceFits, readJobAd } from '../sanad/funnel/ad-details';

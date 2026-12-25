@@ -1,5 +1,5 @@
 /**
- * The guided conversation (#170): what is asked next and what each answer does. engine.ts still owns the state, the consent record, the
+ * The guided conversation (#171): what is asked next and what each answer does. engine.ts still owns the state, the consent record, the
  * payment, the files and everything after the activation, and hands a turn over here while a guided step waits for the customer.
  *
  * `turn` runs before the shared answers (price, trust, privacy, «عايز أكلم حد»…) and takes what answers its own question; whatever nobody
@@ -295,6 +295,7 @@ export function createGuided(c: GuidedContext) {
   }
   const toWhy = (): void => { c.go('job_search'); s().awaiting = null; next('why'); ask(say.whyAr(f())); };
   /** New words about the work, the place or the pay: the next list follows them. */
+  const noHousing = (text: string): string => hear.alsoWantsHousing(text) ? say.notSearchedAr(false) : '';
   async function searchAgain(text: string): Promise<boolean> {
     const h = listen(text);
     if (h.closed !== undefined && !h.field) { toClosed(h.closed); return true; }
@@ -305,7 +306,7 @@ export function createGuided(c: GuidedContext) {
       apply(h, text); s().unknownCount = 0; ask(`تمام.\n\n${prompt()}`); return true;
     }
     apply(h, text); s().unknownCount = 0;
-    await advance(wrongAge && !heardWork(h) ? say.ageAppliedAr : '', true); return true;
+    await advance(wrongAge && !heardWork(h) ? say.ageAppliedAr : noHousing(text), true); return true;
   }
   function aboutAds(text: string): string | null {
     const kind = hear.adQuestion(text), { jobs = [], chosen, step } = g();
@@ -585,7 +586,7 @@ export function createGuided(c: GuidedContext) {
     apply(h, text);
     if (h.abroad && !h.place) { c.go('job_search'); ask(`${hello()}\n\nبدوّر في مصر بس. لو يناسبك شغل هنا، ${say.askAr(missing(), f())}`); return true; }
     if (!heardWork(h) && h.years === undefined) remindGreeting();
-    await advance(); return true;
+    await advance(noHousing(text)); return true;
   }
   const remindGreeting = (): void => { g().nudge = { kind: 'greeting', dueAtMs: cairoAt(nextCairoYmd(businessYmd(c.now)), '11:00') }; };
   async function turn(m: InboundMessage): Promise<boolean> {
@@ -613,12 +614,13 @@ export function createGuided(c: GuidedContext) {
         if (h.abroad && !h.place) { ask(`بدوّر في مصر بس.\n\n${prompt()}`); return done(); }
         if (h.closed !== undefined && !h.field) { apply({ ...h, closed: undefined }, text); toClosed(h.closed); return true; }
         if (!heardWork(h) && h.years === undefined && h.age === undefined) {
+          if (hear.notSearched(text)) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
           if (choice === null && (grammar.isAcknowledgement(text) || grammar.isCourtesy(text) || grammar.isGreeting(text))) return false;
           // «مش عارف» to a question that only narrows the search: go on without it.
           if ((state.ask === 'years' || state.ask === 'kind' || state.ask === 'licence') && !hear.isQuestion(text) && text.length < 40) { await advance(); return done(); }
           return false;
         }
-        apply(h, text); await advance('', !!state.jobs); return done();
+        apply(h, text); await advance(noHousing(text), !!state.jobs); return done();
       }
       case 'closed': {
         const h = listen(text);
@@ -635,6 +637,7 @@ export function createGuided(c: GuidedContext) {
         if (h.closed !== undefined && !h.field && !yes) { toClosed(h.closed); return true; }
         if (changes && choice === null) { apply(h, text); await advance('', true); return done(); }
         if (choice === 1 || yes || grammar.leadingYes(text)) { if (early()) return true; await runSearch(); return done(); }
+        if (hear.notSearched(text)) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
         if (grammar.yesNo(text) === 'no' || /^(?:لا )?(?:غلط|مش صح|فيها غلط|مش مظبوط)$/u.test(normalizeLoose(text))) { ask(say.whatIsWrongAr(f())); return done(); }
         return false;
       }
@@ -646,6 +649,7 @@ export function createGuided(c: GuidedContext) {
         if (pick === 'many') { ask(`نبدأ بواحدة. ${say.whichJobAr(f())}`); return done(); }
         if (pick && !(pick.digit && early())) { await choose(jobs[pick.at]); return done(); }
         if (pick) return true;
+        if (hear.notSearched(text) && !heardWork(listen(text))) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
         if (hear.tooFar(text) && !searchChoices(text).place) { next('why', 'place'); ask(say.askOtherPlaceAr(f())); return done(); }
         if (hear.wantsNone(text) || grammar.yesNo(text) === 'no') { toWhy(); return done(); }
         if (yes) { if (jobs.length !== 1) { ask(say.whichJobAr(f())); return done(); } if (early()) return true; await choose(jobs[0]); return done(); }
@@ -655,6 +659,7 @@ export function createGuided(c: GuidedContext) {
         if (!state.ask) {
           const said = normalizeLoose(text), pick = choice ?? (/مكان|بعيد|مواصلات|محافظه/u.test(said) ? 1 : /مرتب|راتب|فلوس|قليل/u.test(said) ? 2 : /نوع|شغل|مجال|وظيفه/u.test(said) ? 3 : null);
           if (await searchAgain(text)) return true;
+          if (pick !== 1 && hear.notSearched(text)) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
           if (pick === null || pick > 3) return false;
           if (choice && early()) return true;
           next('why', pick === 1 ? 'place' : pick === 2 ? 'salary' : 'work'); ask(prompt()!); return done();
@@ -716,6 +721,7 @@ export function createGuided(c: GuidedContext) {
     }
     const about = aboutAds(text);
     if (about && !grammar.asksHiringGuarantee(text)) { ask(`${about}\n\n${prompt()}`); return done(); }
+    if (hear.notSearched(text) && !heardWork(listen(text))) { ask(`${say.notSearchedAr(true)}\n\n${prompt()}`); return done(); }
     if (hear.wantsPlans(text)) {
       const terms = await c.offerTerms();
       if (terms) { next('plans'); ask(terms.month ? say.plansAr(terms, f()) : `${say.priceAr(terms, f())}\n\n${say.plansPromptAr(f())}`); return done(); }

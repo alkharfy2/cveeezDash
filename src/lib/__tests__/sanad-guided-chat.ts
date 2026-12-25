@@ -1,4 +1,4 @@
-/** A guided conversation (#170) against the real engine: what the customer writes in, what Sanad says out. Invented people and jobs only. */
+/** A guided conversation (#171) against the real engine: what the customer writes in, what Sanad says out. Invented people and jobs only. */
 import { deliverTestQuestions } from './sanad-question-transport';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import { cairoAt } from '../sanad/alloc/config';

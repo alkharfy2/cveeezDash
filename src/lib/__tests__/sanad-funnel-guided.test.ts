@@ -1,5 +1,5 @@
 /**
- * The guided conversation (#170): the texts the owner approved on 2026-12-25, played from the first message to the approved CV,
+ * The guided conversation (#171): the texts the owner approved on 2026-12-25, played from the first message to the approved CV,
  * and what happens when the customer leaves the path. Invented people, jobs and accounts only.
  */
 import './sanad-test-guard';
@@ -221,6 +221,19 @@ async function leaving() {
   console.log('✓ stop, a person, erasure and a staff member in the middle of the questions');
 }
 
+/** #170: the search goes by field, place, level and pay. A bed, a bus or the hours are what each ad says, and nobody is told otherwise. */
+async function nothingPromised() {
+  const said = say.notSearchedAr(false), paid = say.notSearchedAr(true), first = 'انا بنت عايزة شغل نظافة، من غير خبرة، القاهرة';
+  const c = chat({ jobs: [[job(1), job(2, {}, { hoursAr: 'من 9 الصبح لـ5 العصر' }), job(3)], [job(4), job(5)], [job(6)]] });
+  await c.say(first); has(await c.say('عايزة سكن'), said, 'لو صح، اكتبي 1'); await c.say('1');
+  for (const wish of ['عايزة شغل فيه سكن', 'فيه سكن؟', 'عايزة مواعيد الصبح بس', 'فيها مواصلات']) has(await c.say(wish), said, '«ولا وظيفة»');
+  has(await c.say('المواعيد؟'), 'من 9 الصبح لـ5 العصر'); has(await c.say('عايزة شغل فيه سكن في الجيزة'), said, 'وظيفة 4');
+  await c.say('ولا وظيفة'); has(await c.say('المواعيد'), said, '1 للمكان'); has(await c.say('المواصلات صعبة'), 'أنهي محافظة');
+  const { c: offer } = await toOffer(); for (const wish of ['لو اشتركت هتجيبولي شغل فيه سكن', 'فيه مواصلات؟']) has(await offer.say(wish), paid, '«نبدأ»');
+  const ask = chat(); has(await ask.say('شغل نظافة فيه سكن'), said, 'فهمت: عامل نظافة'); lacks(await chat().say('عامل نظافة السكن القاهرة من غير خبرة'), said); lacks(await chat().say('بسكن في طنطا'), said);
+  console.log('✓ housing, transport and hours are never promised');
+}
+
 /** The guided question names no companies (#166 needs a yes that does): nothing of theirs is shared, and what they are told says exactly that. */
 async function privacyAndCompanies() {
   const { c } = await toOffer(); await c.say('نبدأ');
@@ -256,7 +269,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, privacyAndCompanies, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, nothingPromised, privacyAndCompanies, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();

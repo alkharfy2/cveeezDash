@@ -61,6 +61,7 @@ function listing(job: SanadMatchJob, employer: string | null, own?: Governorate 
   const onlyFor = genderKnown ? null : postGender(job);
   const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
   return {
+    vacancyId: job.vacancyId,
     titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
     ...(job.roleId === null ? {} : { roleAr: roleLabel }),
     employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,
@@ -114,7 +115,7 @@ function adSuits(ad: JobAd, guide: JobGuide): boolean {
   return !(guide.licence && !licenceFits(guide.licence, ad)) && !(guide.minSalary && ad.salaryMax !== undefined && ad.salaryMax < guide.minSalary);
 }
 
-/** A local directory lookup, separate from the one-per-number CV preview and its contact. `guide`: the ad behind each job comes with it (#170). */
+/** A local directory lookup, separate from the one-per-number CV preview and its contact. `guide`: the ad behind each job comes with it (#171). */
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null, guide?: JobGuide): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
   const [{ jobs }, holidays, policy] = await Promise.all([funnelPool(db, nowMs, includeSynthetic), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);

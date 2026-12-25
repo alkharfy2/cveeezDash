@@ -86,7 +86,7 @@ export function initialConversation(input: {
     ...(input.gateway ? { gateway: input.gateway } : {}),
   };
 }
-/** `{ share: 0.5 }`: the part of the new customers who get the guided chat (#170). Missing: nobody, and no style is recorded. */
+/** `{ share: 0.5 }`: the part of the new customers who get the guided chat (#171). Missing: nobody, and no style is recorded. */
 export const SANAD_CHAT_CONFIG_DOC = 'sanad_config/chat';
 /** Drawn from the conversation's own id, so a retry of the first message lands on the same side. */
 export function chatStyle(convId: string, share: unknown): FunnelState['style'] {
