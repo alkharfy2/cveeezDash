@@ -374,6 +374,15 @@
         ]
       },
       {
+        "id": "sanad-talent",
+        "label": "sidebar.sanad_talent",
+        "icon": "Users",
+        "href": "/dashboard/sanad/talent",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
         "id": "sanad-tailor",
         "label": "sidebar.sanad_tailor",
         "icon": "FileText",

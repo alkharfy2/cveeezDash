@@ -67,7 +67,10 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_file_access: { rule: 'proof', note: 'Private handoff file access: staff uid, file id, action, time and optional hashed conversation key only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },
   sanad_review_accesses: { rule: 'proof', note: 'Reviewer detail access: staff uid, application id, subject id, atMs only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },
   sanad_suppressed_inboxes: { rule: 'proof', note: 'Keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decisions. No customer content.' },
+  sanad_talent_shares: { rule: 'proof', note: 'Which people were sent to which company: company and job title typed by staff, conversation and subject ids, staff uid, time. No customer content; needed to answer «مين خد بياناتي؟».' },
+  sanad_talent_optouts: { rule: 'proof', note: 'Taken out of the talent pool by staff: conversation id, subject id, staff uid, time.' },
   // ── Business records ──────────────────────────────────────────────────────────────────────────────────
+  sanad_talent_requests: { rule: 'record', note: 'A company asked for candidates on cveeez.net: the company contact it typed, the job, and conversation/subject ids of the cards. No customer content.' },
   sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
   sanad_activations: { rule: 'record', note: 'Activation sagas tied to the sale and the payment record.' },
   sanad_seats: { rule: 'record', note: 'Seat counters per track.' },
