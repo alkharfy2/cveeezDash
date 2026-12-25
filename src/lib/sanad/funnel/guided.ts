@@ -58,6 +58,7 @@ export interface GuidedContext {
   answerDoubt(text: string): Promise<boolean>;
   answerByAi(text: string): Promise<boolean>;
   consentCurrent(): boolean;
+  privacyDetails(): string;
   grantProcessing(text: string): Promise<void>;
   refuseProcessing(text: string): void;
   acceptFile(m: InboundMessage): CvPart | null;
@@ -400,8 +401,8 @@ export function createGuided(c: GuidedContext) {
         data.education = [first.trim(), year].filter(Boolean).join('، ').slice(0, 200); return { left };
       }
       case 'job': case 'more': {
-        if (grammar.firstJob(first) || grammar.yesNo(first) === 'no' || starter(first) || hear.wantsNone(first)
-          || /^(?:اول مره|دي اول مره|لا\S? ?(?:اول مره|مشتغلتش|لسه|خالص|كفايه|بس كده|شكرا)?|مشتغلتش\S*(?: \S+){0,2}|مفيش(?: \S+){0,2}|بس كده|خلاص|كفايه)$/u.test(value)) return { left: [], added: false };
+        if (hear.neverWorked(first) || grammar.firstJob(first) || grammar.yesNo(first) === 'no' || starter(first) || hear.wantsNone(first)
+          || /^(?:اول مره|دي اول مره|لا\S? ?(?:اول مره|مشتغلتش|لسه|خالص|كفايه|بس كده|شكرا)?|مفيش(?: \S+){0,2}|بس كده|خلاص|كفايه)$/u.test(value)) return { left: [], added: false };
         if (hear.saysNothing(first)) return 'again';
         data.jobs.push({ work: first.replace(/^\s*(?:ايوه|أيوه|اه|آه|نعم)[\s،,]+/u, '').trim().slice(0, 160) }); return { left, added: true };
       }
@@ -753,7 +754,7 @@ export function createGuided(c: GuidedContext) {
   const setPlan = (plan: 'trial' | 'month'): void => { s().payment = { awaitingReceipt: false, screenshotAsked: false, plan, menu: null }; };
   async function atMethod(text: string, choice: number | null, yes: boolean, done: () => true): Promise<boolean> {
     const stopped = s().stage === 'refused';
-    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${copy.PRIVACY_DETAILS_JOBS_ONLY}\n\n${prompt()}`); return done(); }
+    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.yesNo(text) === 'no' && choice === null;

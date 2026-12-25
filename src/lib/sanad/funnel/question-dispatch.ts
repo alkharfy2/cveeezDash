@@ -1,15 +1,13 @@
 import { createHash } from 'node:crypto';
 import { gapKey } from '../cv/gaps';
 import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU, offerVersion, paymentListOf } from './copy';
-import { isMethodQuestion } from './guided-copy';
+import { guidedNotice } from './guided-copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
 
 const DETAILED = `${CONSENT_NOTICE_VERSION}-details`;
-/** The guided chat (#171): the consent and the way to give the data, one question. It says nothing about employers, so it shares nothing. */
-export const GUIDED_NOTICE_VERSION = 'consent-g1';
 /** The version of the consent notice this outbound carries, or null when it asks nothing about consent. */
-export const consentNoticeVersion = (text: string): string | null => isMethodQuestion(text) ? GUIDED_NOTICE_VERSION : text === EARLY_FILE_NOTICE ? `${CONSENT_NOTICE_VERSION}-file`
-  : text === CONSENT_DETAILS ? DETAILED : text.endsWith(CONSENT_NOTICE) ? CONSENT_NOTICE_VERSION : null;
+export const consentNoticeVersion = (text: string): string | null => guidedNotice(text) ?? (text === EARLY_FILE_NOTICE ? `${CONSENT_NOTICE_VERSION}-file`
+  : text === CONSENT_DETAILS ? DETAILED : text.endsWith(CONSENT_NOTICE) ? CONSENT_NOTICE_VERSION : null);
 /** A delivered notice stands for another copy of itself, and the full details stand for the short notice: never the reverse. */
 export const noticeCovers = (delivered: string | null | undefined, asked: string | undefined): boolean => asked !== undefined
   && (delivered === asked || delivered === DETAILED && asked === CONSENT_NOTICE_VERSION);
