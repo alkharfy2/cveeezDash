@@ -20,6 +20,7 @@ import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
+import type { OpenAsk } from './open-ask';
 import type { SalesAnswer, SalesQuestion } from './sales-answer';
 import type { Governorate, Metro } from '../jobs/places';
 import type { PostGender } from '../match/post-identity';
@@ -118,6 +119,8 @@ export interface InboundMessage {
   file: InboundFile | null;
   /** The type the sender's app gave the file: known also when it could not be downloaded (`file` is null). */
   mimeType?: string;
+  /** When Sanad's newest message reached this customer, as known when the turn started. Absent: the transport does not know. */
+  lastShownAtMs?: number;
 }
 
 // ── CV and profile ───────────────────────────────────────────────────────────
@@ -372,6 +375,8 @@ export interface FunnelState {
   lastGenuineInboundMs: number | null;
   /** Consecutive replies the current stage couldn't classify (reset on any recognised reply). */
   unknownCount: number;
+  /** The message last counted there: what they wrote before our reply to it could be read is the same misunderstanding. */
+  unknownAtMs?: number;
   /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
@@ -540,6 +545,8 @@ export type MasterReplyOutcome = { ok: true; version: number; hash: string; docu
 export interface StepResult {
   state: FunnelState;
   replies: OutboundReply[];
+  /** The question each reply ends with, by index (open-ask.ts). */
+  asks?: (OpenAsk | null)[];
   events: FunnelEvent[];
   consents: ConsentRecord[];
   handoff: HandoffEvent | null;

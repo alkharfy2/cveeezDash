@@ -23,15 +23,24 @@ export interface GatewayWorkerDeps extends Omit<FunnelTurnDeps, 'nowMs' | 'moder
   moderatorActive(brandId: string): Promise<boolean>;
 }
 
+/** Someone who keeps writing is answered after this long, in the middle of it if need be. */
+const STILL_WRITING_MS = 12_000;
 /** Durable work and the runner's fenced turn lease make repeated and overlapping invocations safe. */
 export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewayConversationId: string,
   opts?: { debounceMs?: number }): Promise<void> {
+  // A message that arrives during a turn finds the conversation leased, so its own worker gives up: the one that held it reads it next, or it waited
+  // for the next tick (up to two minutes).
+  const seen = new Set<string>(), quietMs = opts?.debounceMs ?? 0;
+  for (let waitMs = quietMs; await readPending(deps, gatewayConversationId, seen, quietMs, waitMs); waitMs = 0);
+}
+/** True when messages were read, so there may be newer ones. `seen`: nothing is tried twice in one run. */
+async function readPending(deps: GatewayWorkerDeps, gatewayConversationId: string, seen: Set<string>, quietMs: number, waitMs: number): Promise<boolean> {
   const env = deps.env ?? process.env;
   const sessions = parseGatewaySessions(env);
-  if (!sessions.size) return;
+  if (!sessions.size) return false;
   const runtime = deps.runtime ?? await getSanadRuntime(env);
-  if (!runtime.enabled) return;
-  if (opts?.debounceMs) await new Promise(resolve => setTimeout(resolve, opts.debounceMs));
+  if (!runtime.enabled) return false;
+  if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
   const now = deps.nowMs ?? Date.now;
   const pending = await deps.db.collection(SANAD_GATEWAY_WORK_COLLECTION)
     .where('gatewayConversationId', '==', gatewayConversationId).where('status', '==', 'pending').limit(100).get();
@@ -39,7 +48,13 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
     || a.data().atMs - b.data().atMs
     || String(a.data().inboundId).localeCompare(String(b.data().inboundId)));
   const session = items[0]?.data().session as string | undefined;
-  if (!session || !sessions.has(session)) return;
+  if (!session || !sessions.has(session) || items.every(item => seen.has(item.id))) return false;
+  // The newest message's own worker wakes up after its own silence and reads all of them together. A STOP waits for nobody.
+  if (quietMs && !items.some(item => item.data().control)) {
+    const saved = items.map(item => Number(item.data().createdAtMs) || 0), at = now();
+    if (at - Math.max(...saved) < quietMs - 250 && at - Math.min(...saved) < STILL_WRITING_MS) return false;
+  }
+  items.forEach(item => seen.add(item.id));
   const mode = (await deps.db.collection('sanad_gateway_sessions').doc(session).get()).data()?.mode;
   const controlsOnly = mode !== 'transfer_only' && mode !== 'live';
   const gatewayRef = deps.db.collection('gateway_conversations').doc(gatewayConversationId);
@@ -86,7 +101,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
     const item = workDoc.data() as GatewayWorkItem;
     const before = pieces;
     pieces = [];
-    if (!sessions.has(item.session)) return;
+    if (!sessions.has(item.session)) return false;
     let file: InboundFile | null = null;
     let uploadFileId: string | null = null;
     let committed = false;
@@ -172,7 +187,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         if (existing?.state.owner === 'sanad') {
           const sync = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
             input: { kind: 'human_took_over', by: sanad.decidedBy, atMs: sanad.sinceMs }, gateway: gatewayContext });
-          if (sync.status !== 'ok') return;
+          if (sync.status !== 'ok') return false;
           ownershipSynced = true;
         }
       }
@@ -182,7 +197,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       if (!ownershipSynced && sanad?.owner === 'human' && stored.state.owner === 'sanad') {
         const sync = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
           input: { kind: 'human_took_over', by: sanad.decidedBy, atMs: sanad.sinceMs }, gateway: gatewayContext });
-        if (sync.status !== 'ok') return;
+        if (sync.status !== 'ok') return false;
       }
       if (!control && ['pdf', 'image', 'voice'].includes(item.kind)) {
         const bytes = await deps.fetchMedia({ session: item.session, providerMessageId: m.providerMessageId,
@@ -207,7 +222,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         input: { kind: 'inbound', adLead: false, searchWithdrawal: current.control === 'erasure',
           erasureSaved: erasure && typeof item.seq === 'number' && item.seq <= (sanad?.erasureInputSeq ?? 0),
           message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
-          text: [...before.map(p => p.text), text].join('\n'), file, ...(m.content?.mimeType ? { mimeType: String(m.content.mimeType) } : {}), ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
+          text: [...before.map(p => p.text), text].join('\n'), file, ...(sanad?.lastConfirmedAtMs !== undefined ? { lastShownAtMs: sanad.lastConfirmedAtMs } : {}), ...(m.content?.mimeType ? { mimeType: String(m.content.mimeType) } : {}), ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId,
           // A file that came while the staff hold the chat keeps the copy they can open (`persistHandoffMedia`).
           storedFileId: m.sanadHandoffMedia ? null : file?.fileId || null,
@@ -217,14 +232,14 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
           { status: 'done', doneAtMs: now(), updatedAtMs: now() });
       });
-      else if (result.status !== 'ok') return;
+      else if (result.status !== 'ok') return false;
     } catch (error) {
       const lastError = error instanceof Error ? error.name : 'UnknownError';
       sanadLog.error('gateway-worker', 'turn failed', { lastError });
       try {
         await failOrExpire(workDoc.ref, control, now(), lastError);
       } catch { sanadLog.error('gateway-worker', 'failure progress write failed'); }
-      return;
+      return false;
     } finally {
       const unusedFileId = file?.fileId || uploadFileId;
       if (!committed && unusedFileId) {
@@ -244,4 +259,5 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       }
     }
   }
+  return true;
 }

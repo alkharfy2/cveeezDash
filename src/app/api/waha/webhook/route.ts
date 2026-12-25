@@ -154,7 +154,7 @@ export async function POST(request: NextRequest) {
   } else if (res.saved && res.duplicate && res.sanadWorkId) {
     try {
       const work = await getAdminDb().collection('sanad_gateway_work').doc(res.sanadWorkId).get();
-      if (work.data()?.status === 'pending') after(() => runSanadGatewayWorker(res.conversationId));
+      if (work.data()?.status === 'pending') after(() => runSanadGatewayWorker(res.conversationId, { debounceMs: 3500 }));
     } catch { sanadLog.error('waha-webhook', 'sanad_duplicate_work_failed'); }
   }
 

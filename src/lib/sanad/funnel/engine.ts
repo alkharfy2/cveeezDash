@@ -33,6 +33,7 @@ import {
   sharesWithEmployers, type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type JobSuggestion, type QuestionDispatch, type StepResult,
 } from './types';
 
+import { openAsk } from './open-ask';
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
 /** In a correction read without a model: a certificate they add, or work they say is not theirs. */
@@ -173,6 +174,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (s.guided && (s.profile?.gender ?? s.heardGender) === 'female') for (const r of result.replies) if (r.kind === 'text') r.text = forWomanAr(r.text);
     guided.stamp(result.replies, { atMs: now, inboundId: questionKey });
+    result.asks = result.replies.map(r => r.kind === 'text' ? guided.openAsk(r.text) ?? openAsk(r.text) : null);
     return result;
   }
   // B16 (revised after the owner-review regression): entitlement rests on the paid record and
@@ -349,8 +351,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   const transferSeen = async (): Promise<boolean> => !!services.transferSeen
     && service('transferSeen', () => services.transferSeen!(offerTrack(), s.paid !== null, s.startedAtMs), false);
+  /** Three quick messages before our first line arrives are one misunderstanding, not three (Dec 26: such bursts called the owner). */
+  const sameBurst = (): boolean => s.unknownCount > 0 && s.unknownAtMs !== undefined && message?.lastShownAtMs !== undefined
+    && (message.lastShownAtMs <= s.unknownAtMs || message.lastShownAtMs > message.atMs);
   async function unknown(prompt: string, limit: number = FUNNEL_LIMITS.unknownBeforeHandoff): Promise<void> {
+    if (sameBurst()) { reply(prompt); return; }
     s.unknownCount += 1;
+    if (message?.lastShownAtMs !== undefined) s.unknownAtMs = message.atMs;
     if (s.unknownCount >= limit) await handoff('unclassified');
     else reply(prompt);
   }

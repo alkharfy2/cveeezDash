@@ -206,7 +206,8 @@ async function main() {
   }
   async function second(first: Awaited<ReturnType<typeof seed>>, patch: DocumentData = {}) {
     const ref = track(db.collection('sanad_outbox').doc(first.entry.id.replace(/_0$/, '_1')));
-    await ref.set({ ...await first.data(), index: 1, ...patch }); return ref;
+    // Other words than the first: the same words twice are sent once (Dec 26).
+    const data = await first.data(); await ref.set({ ...data, index: 1, ...(data.text === 'رسالة سند' ? { text: 'رسالة سند التانية' } : {}), ...patch }); return ref;
   }
   async function seedDocument() {
     const item = await seed(), subjectId = newSubjectId(), bytes = Buffer.from('%PDF-fixed-document-bytes');
@@ -319,6 +320,52 @@ async function main() {
       const stale = await seed({ capRecovery: { atMs: clock, stage: 'routing' }, text: ROUTING_QUESTION }, { stage: 'routing' });
       await stale.gateway.update({ lastMessageDirection: 'outbound', messageCount: 2 });
       await stale.run(); assert.equal((await stale.data()).reason, 'recovery_stale');
+    }
+    // One live question (Dec 26). The replies carry what `commitTurn` stores: the step, and the question the text ends with.
+    {
+      const { ASK_CV, CONSENT_NOTICE, CONSENT_REASK } = await import('../sanad/funnel/copy');
+      const { openAsk } = await import('../sanad/funnel/open-ask');
+      const says = (text: string, at: number, stage = 'consent') => { const ask = openAsk(text);
+        return { text, stage, turnKey: `turn-${at}`, createdAtMs: at, triggerAtMs: at - 10, notBeforeMs: at, ...(ask ? { ask } : {}) }; };
+      const queue = async (first: Awaited<ReturnType<typeof seed>>, n: number, patch: DocumentData) => {
+        const ref = track(db.collection('sanad_outbox').doc(first.entry.id.replace(/_0$/, `_${n}`))), { ask: _ask, ...rest } = await first.data();
+        await ref.set({ ...rest, status: 'queued', lease: null, attempts: 0, reason: null, ...patch }); return ref;
+      };
+      const read = async (ref: DocumentReference) => (await ref.get()).data()!;
+      const answer = 'الخدمة مجانية لحد هنا.';
+      // Yasmin: «موافق» is read, and older «ابعت 1 لو موافق» still wait. What she asked is answered, the question she answered is not asked again.
+      const at = clock, yes = await seed(says(CONSENT_REASK, at - 90)), price = await queue(yes, 1, says(`${answer}\n${CONSENT_REASK}`, at - 80)), next = await queue(yes, 2, says(ASK_CV, at - 70, 'awaiting_cv'));
+      let claims = claimCount; await yes.run();
+      assert.deepEqual([(await yes.data()).status, (await yes.data()).reason, (await yes.data()).askDropped], ['cancelled', 'prompt_superseded', 'newer']);
+      assert.deepEqual([(await read(price)).status, (await read(price)).text, (await read(price)).askDropped, (await read(price)).ask], ['sent', answer, 'newer', undefined]);
+      assert.deepEqual([(await read(next)).status, (await read(next)).text], ['sent', ASK_CV]); assert.equal(claimCount, claims + 2, 'a dropped question takes no place on the number');
+      const kept = (await yes.gateway.get()).data()!.sanad.sent; assert.deepEqual(kept.map((one: { h: string }) => one.h), [answer, ASK_CV].map(textHash)); assert.equal(kept[1].ask.topic, 'work');
+      // Amal: she writes line after line. The question waits for the reply to the message she just sent, an answer does not, and nothing waits for long.
+      const amal = await seed(says(CONSENT_REASK, clock)), work = track(db.collection('sanad_gateway_work').doc(`work_${amal.entry.id}`));
+      await work.set({ status: 'pending', session, gatewayConversationId: amal.gateway.id, createdAtMs: clock, atMs: clock });
+      claims = claimCount; await amal.run(); assert.deepEqual([(await amal.data()).status, (await amal.data()).reason], ['queued', 'newer_message']); assert.equal(claimCount, claims);
+      await work.update({ nextAttemptAt: clock + 60_000 }); await amal.run(); assert.equal((await amal.data()).status, 'sent', 'a message whose reading failed holds nothing'); await work.update({ nextAttemptAt: null });
+      const told = await seed(says(answer, clock)); await work.update({ gatewayConversationId: told.gateway.id }); await told.run(); assert.equal((await told.data()).status, 'sent');
+      const long = await seed(says(CONSENT_REASK, clock)); await work.update({ gatewayConversationId: long.gateway.id }); clock += 26_000; await long.run(); assert.equal((await long.data()).status, 'sent');
+      // The newer reply lands while this one is being typed: the text goes back, leaves without its question, and the newer one follows in the same run.
+      const typed = await seed(says(`${answer}\n${CONSENT_REASK}`, clock)); let once = true, arrived: DocumentReference | null = null;
+      beforeGuard = async () => { if (once) { once = false; clock += 100; arrived = await queue(typed, 1, says(ASK_CV, clock, 'awaiting_cv')); } };
+      before = sendCount; await typed.run(); beforeGuard = null;
+      assert.deepEqual([(await typed.data()).status, (await typed.data()).text, (await typed.data()).askDropped], ['sent', answer, 'newer']);
+      assert.equal((await read(arrived!)).status, 'sent', 'a reply written meanwhile does not wait for the next tick'); assert.equal(sendCount, before + 2);
+      // The same while the last one is already on the wire.
+      const wire = await seed(says(answer, clock)); let late: DocumentReference | null = null;
+      duringSend = async () => { duringSend = null; clock += 100; late = await queue(wire, 1, says(CONSENT_NOTICE, clock)); };
+      await wire.run(); assert.equal((await read(late!)).status, 'sent');
+      // The question is on their screen already: the copy is dropped, and the one they are reading proves this turn's question, so «1» counts.
+      const notice = await seed(says(CONSENT_NOTICE, clock - 2)), copy = await queue(notice, 1, says(CONSENT_NOTICE, clock - 1));
+      await notice.conv.update({ 'state.processingNotice': { atMs: clock - 1, inboundId: `turn-${clock - 1}`, index: 0, version: openAsk(CONSENT_NOTICE)!.version, sentAtMs: null } });
+      before = sendCount; await notice.run(); assert.equal(sendCount, before + 1); assert.equal((await read(copy)).reason, 'duplicate_prompt');
+      const proven = (await notice.conv.get()).data()!.state.processingNotice, first = await notice.data();
+      assert.equal(proven.firstSentAtMs ?? proven.sentAtMs, first.sentAtMs); assert.equal(proven.messageRef, gatewayMessageRef(session, first.providerMessageId, env));
+      // Asked again after they read it: silence would be worse.
+      clock += 60_001; const asked = await queue(notice, 2, says(CONSENT_NOTICE, clock)); await notice.run(); assert.equal((await read(asked)).status, 'sent');
+      console.log('one live question: stale ones dropped, answers kept, late replies sent in the same run');
     }
     // The echo guard is written BEFORE the transport call: WhatsApp's fromMe echo can outrun the post-send commit.
     {
