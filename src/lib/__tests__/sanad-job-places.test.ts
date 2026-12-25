@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { listedGovernorates, placeFromChannel, placeMatches, reconcileWorkplace, resolvePlace } from '../sanad/jobs/places';
+import { hasForeignWorkplace, listedGovernorates, placeFromChannel, placeMatches, reconcileWorkplace, resolvePlace } from '../sanad/jobs/places';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import { normalizeCompany } from '../sanad/jobs/fingerprint';
 import { displayJobTitle } from '../sanad/jobs/roles';
@@ -65,4 +65,11 @@ for (const nobody of ['غير معلن', 'شركة غير معلنة', 'شركة
 
 for (const [title, want] of [['وظائف اسيوط - مطلوب كاشير (بدون خبرة)', 'مطلوب كاشير (بدون خبرة)'], ['وظائف العاشر من رمضان - مطلوب عمال إنتاج فى مصنع', 'مطلوب عمال إنتاج فى مصنع'], ['وظائف محاسبين - القاهرة', 'وظائف محاسبين - القاهرة']])
   assert.equal(displayJobTitle(title), want);
+
+// Indeed files a few foreign ads under Cairo (2026-12-25): one in Dutch that never names Egypt is not here. A German-speaking job in Cairo is.
+const dutch = 'Wat wij jou bieden: een salaris conform cao, een vast contract en goede begeleiding. Je bent verantwoordelijk voor het laden en lossen. Wij vragen een rijbewijs C, en je woont niet ver van onze vestiging. Stuur jouw cv naar ons op, dan nemen wij contact met je op.';
+assert.equal(hasForeignWorkplace('Chauffeur C ochtend- of middagdienst', dutch), true);
+assert.equal(hasForeignWorkplace('Kundenberater', 'Wir suchen für unser Team in Kairo einen Kundenberater. Sie sprechen Deutsch und arbeiten mit unserem Team. Wir bieten Ihnen das Gehalt, die Schulung und den Transport für die Schicht, und wir freuen uns auf Sie.'), false);
+for (const english of ['Van driver for our die casting and sheet metal plant. You will be responsible for loading the van, and for delivery to our clients.', 'مطلوب سائق فان للعمل بشركة نقل. des les van'])
+  assert.equal(hasForeignWorkplace('Driver', english), false);
 console.log('✓ job places: towns, lists, regions, local channels and nameless advertisers');

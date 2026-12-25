@@ -2,7 +2,8 @@
  * Every word of the guided conversation (#171). The owner approved the wording on 2026-12-25; what changes with the customer is only
  * how they are addressed: masculine until their own words say they are a woman. No price, number or account is written here: they come from «باقات سند».
  */
-import { mobilesIn, paymentAmountAr, TALENT_LINK } from './copy';
+import { mobilesIn, paymentAmountAr, refundAnswerAr, TALENT_LINK } from './copy';
+import { normalizeLoose } from '@/lib/funnel/arabic';
 import type { JobAd, Licence } from './ad-details';
 import type { GuidedAsk, GuidedCv, GuidedJob, PastJob } from './guided-state';
 import type { OfferTerms } from '../plans/config';
@@ -65,7 +66,11 @@ export const whatIsWrongAr = (f: F): string => `إيه اللي غلط؟ ${write
 
 const ORDINALS = [['الوظيفة الأولى', '1️⃣'], ['الوظيفة التانية', '2️⃣'], ['الوظيفة التالتة', '3️⃣']] as const;
 const bare = (text: string): string => text.replace(/[*_~`]/gu, '').replace(/\s+/gu, ' ').trim();
-export const jobNameAr = (job: Pick<GuidedJob, 'titleAr' | 'employerAr'>): string => [bare(job.titleAr), job.employerAr && bare(job.employerAr)].filter(Boolean).join('، ');
+/** «مطلوب كاشير في شركة النيل، شركة النيل»: the hiring word goes, and a company the title already names is not said twice. */
+export function jobNameAr(job: Pick<GuidedJob, 'titleAr' | 'employerAr'>): string {
+  const title = bare(job.titleAr).replace(/^مطلوب(?:ين)?\s+(?:فور[اًا]+\s+)?(?!ل)(?=\S)/u, ''), employer = job.employerAr && bare(job.employerAr);
+  return !employer || normalizeLoose(title).includes(normalizeLoose(employer)) ? title : `${title}، ${employer}`;
+}
 const dayAr = (ms: number): string => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long' }).format(ms);
 /** What the ad says, one line each. The salary is the only thing worth saying when the ad leaves it out. */
 export function adLinesAr(job: GuidedJob): string[] {
@@ -216,27 +221,60 @@ export function applyRouteAr(job: GuidedJob, route: { url: string | null; email:
 }
 
 /** An answer read from the ads on their screen, never from a model. */
-export type AdQuestion = 'salary' | 'age' | 'hours' | 'degree' | 'place' | 'deadline';
+export type AdQuestion = 'salary' | 'age' | 'hours' | 'degree' | 'place' | 'deadline' | 'employer';
 const AD_LABEL: Record<AdQuestion, (job: GuidedJob) => string | null> = {
   salary: ({ ad }) => ad.salaryAr ?? null, age: ({ ad }) => ad.ageAr ?? null, hours: ({ ad }) => ad.hoursAr ?? null, degree: ({ ad }) => ad.degreeAr ?? null,
-  place: job => job.ad.addressAr ?? job.placeAr, deadline: ({ ad }) => ad.deadlineMs ? dayAr(ad.deadlineMs) : null,
+  place: job => job.ad.addressAr ?? job.placeAr, deadline: ({ ad }) => ad.deadlineMs ? dayAr(ad.deadlineMs) : null, employer: job => job.employerAr,
 };
-const AD_NAME: Record<AdQuestion, string> = { salary: 'المرتب', age: 'السن', hours: 'المواعيد', degree: 'المؤهل', place: 'المكان', deadline: 'آخر ميعاد للتقديم' };
+const AD_NAME: Record<AdQuestion, string> = { salary: 'المرتب', age: 'السن', hours: 'المواعيد', degree: 'المؤهل', place: 'المكان', deadline: 'آخر ميعاد للتقديم', employer: 'الشركة' };
 export const adAnswerAr = (kind: AdQuestion, jobs: readonly GuidedJob[]): string => jobs.length === 1
   ? `${AD_NAME[kind]} في ${jobNameAr(jobs[0])}: ${AD_LABEL[kind](jobs[0]) ?? 'مش مكتوب في الإعلان'}.`
   : `${AD_NAME[kind]} حسب الإعلانات:\n${jobs.map((job, i) => `${i + 1}. ${jobNameAr(job)}: ${AD_LABEL[kind](job) ?? 'مش مكتوب في الإعلان'}`).join('\n')}`;
 export const howToApplyAr = (f: F): string => `التقديم بيكون من لينك أو رقم في الإعلان نفسه. ${w(f, 'اختار', 'اختاري')} الوظيفة، ومع الاشتراك أبعتلك طريقة التقديم وCV مخصوص ليها.`;
 export const paysWhomAr = (terms: OfferTerms | null, f: F): string => `أيوه، ${w(f, 'إنت اللي بتدفع', 'إنتي اللي بتدفعي')} لـCVeeez${terms ? ` ${terms.trial.priceEgp} جنيه` : ''} مقابل الـCV والبحث. الشركة مش بتاخد منك فلوس، والوظايف اللي فوق مجانية.`;
 
+/** What they ask before they agree to anything (`hear.asked`). Every line is one of the facts the sales model is given (`SALES_FACTS`), said shortly. */
+export type Asked = 'source' | 'real' | 'why_pay' | 'pay_later' | 'in_parts' | 'refund' | 'few_jobs' | 'not_hired' | 'accepted' | 'who_applies' | 'benefits' | 'steps' | 'experience';
+const SOURCE = 'دي إعلانات نزّلتها شركات على مواقع وقنوات التوظيف. بدوّر فيها 5 أيام في الأسبوع، وبستبعد أي إعلان بيطلب فلوس من المتقدّم.';
+export function askedAr(kind: Asked, terms: OfferTerms | null, chosen: boolean, f: F): string | null {
+  switch (kind) {
+    case 'source': return SOURCE;
+    case 'real': return `${SOURCE}\nبس مقدرش أأكد إن الشركة لسه مختارتش حد.`;
+    case 'why_pay': return `${w(f, 'تقدر تدوّر وتقدّم لوحدك', 'تقدري تدوّري وتقدّمي لوحدك')} مجانًا.\nاللي ${w(f, 'بتدفعه', 'بتدفعيه')} لـCVeeez مقابل شغل بنعمله بدالك: CV من خبرتك، ووظايف جديدة 5 أيام في الأسبوع، وCV مخصوص لكل وظيفة ${w(f, 'تختارها', 'تختاريها')} ومعاه طريقة التقديم.`;
+    case 'pay_later': return 'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل الـCV والبحث، مش مقابل التعيين.';
+    case 'in_parts': return terms && `المبلغ بيتدفع مرة واحدة. أقل مدة هي ${terms.trial.durationAr} بـ${terms.trial.priceEgp} جنيه.`;
+    case 'refund': return refundAnswerAr(terms);
+    case 'few_jobs': return terms && guarantee(terms);
+    case 'not_hired': return `التعيين قرار الشركة، ومحدش يقدر يضمنه. الاشتراك مقابل الـCV والبحث، ولو وظيفة ماكملتش ${w(f, 'تختار', 'تختاري')} غيرها من الوظايف اللي بتوصلك.`;
+    case 'accepted': return `لسه، دي إعلانات شغل. ${w(f, 'بتقدّم', 'بتقدّمي')} عليها بعد ما الـCV يجهز، والرد بييجي من الشركة نفسها.`;
+    case 'who_applies': return `لو التقديم بالإيميل و${w(f, 'ربطت', 'ربطتي')} Gmail، بقدّم من إيميلك بعد موافقتك. لو من لينك أو رقم، ببعتلك الطريقة والـCV ${w(f, 'وتقدّم', 'وتقدّمي')} بنفسك.`;
+    case 'benefits': return `عندي اللي مكتوب في الإعلان بس. اللي مش مكتوب ${w(f, 'اسأل', 'اسألي')} الشركة عنه وقت المقابلة.`;
+    case 'steps': return chosen ? stepsAr(f) : `${w(f, 'تختار', 'تختاري')} وظيفة، و${stepsAr(f)}`;
+    case 'experience': return 'عادي من غير خبرة، بختار وظايف تناسب مستواك. وشروط كل وظيفة بتحددها الشركة.';
+  }
+}
+/** A question nobody here can answer: said plainly, with the way to a person. */
+export const notSureAr = (f: F): string => `السؤال ده مش عندي إجابته. لو ${w(f, 'عايز', 'عايزة')} حد من الفريق يرد عليك، ${write(f)} «${w(f, 'عايز', 'عايزة')} أكلم موظف».`;
+export const cvLaterAr = (chosen: boolean): string => `تمام، هنستخدمه. هطلبه منك بعد ${chosen ? 'موافقتك' : 'اختيار الوظيفة وموافقتك'}.`;
+export const cvNotNeededYetAr = 'تمام. الـCV مش شرط عشان تشوف الوظايف.';
+
 export const greetingReminderAr = (f: F): string => `لسه ${w(f, 'بتدوّر', 'بتدوّري')} على شغل؟ ${write(f)}لي شغلك ومحافظتك بس.\nمثال: كاشير، الجيزة`;
 
 /** The answers both conversations share are written to a man; a woman in the guided one hears them as hers. Never a text the send gate compares (stop, erasure, payment lists). */
 export const FOR_WOMAN: readonly (readonly [string, string])[] = [
   ['أهلاً بيك', 'أهلاً بيكي'], ['لما تحوّل، ابعت صورة الإيصال هنا', 'لما تحوّلي، ابعتي صورة الإيصال هنا'], ['ولو واقف معاك أي حاجة في الدفع، اكتبلي', 'ولو واقف معاكي أي حاجة في الدفع، اكتبيلي'],
+  ['لو عايز تسألهم اكتب «عايز أكلم موظف»', 'لو عايزة تسأليهم اكتبي «عايزة أكلم موظف»'], ['مش مطلوب منك تدفع حاجة', 'مش مطلوب منك تدفعي حاجة'], ['وقت ما تحب نكمّل اكتبلي', 'وقت ما تحبي نكمّل اكتبيلي'],
   ['ممكن تكتبها بطريقة تانية', 'ممكن تكتبيها بطريقة تانية'], ['ولا مش مطمّن لسه، ولا الوظايف مش مناسبة ليك؟ اكتبلي', 'ولا مش مطمّنة لسه، ولا الوظايف مش مناسبة ليكي؟ اكتبيلي'],
   ['أنا معاك دلوقتي', 'أنا معاكي دلوقتي'], ['إنك عايز تكلّم حد', 'إنك عايزة تكلّمي حد'], ['مكمّل معاك هنا', 'مكمّل معاكي هنا'], ['وأنا معاك هنا', 'وأنا معاكي هنا'],
   ['حقك تسأل ', 'حقك تسألي '], ['مناسبة ليك قبل ما تدفع أي حاجة', 'مناسبة ليكي قبل ما تدفعي أي حاجة'], ['لو وافقت بنفسك', 'لو وافقتي بنفسك'], ['وتقدر توقف في أي وقت لو بعت «وقف»', 'وتقدري توقفي في أي وقت لو بعتي «وقف»'],
   ['ابعت صورة التحويل هنا عشان الفريق يراجع', 'ابعتي صورة التحويل هنا عشان الفريق يراجع'], ['اللي إنت عملته فعلًا. ابعت تفاصيل', 'اللي إنتي عملتيه فعلًا. ابعتي تفاصيل'],
   ['تختار المدة، وتدفع، وتبعت صورة', 'تختاري المدة، وتدفعي، وتبعتي صورة'], ['وتراجعه بنفسك', 'وتراجعيه بنفسك'],
+  // After the payment: the CV, its corrections and Gmail.
+  ['راجعه كويس: الأسماء', 'راجعيه كويس: الأسماء'], ['راجع آخر ملف CV وصلك، وابعت 1 لو تمام أو 2 لو عايز تعدّل', 'راجعي آخر ملف CV وصلك، وابعتي 1 لو تمام أو 2 لو عايزة تعدّلي'],
+  ['مقدرتش أحدد التعديل. اكتب اسم الجزء', 'مقدرتش أحدد التعديل. اكتبي اسم الجزء'], ['وممكن تبعت تعديل واحد', 'وممكن تبعتي تعديل واحد'], ['عايز تغيّر إيه بالظبط', 'عايزة تغيّري إيه بالظبط'],
+  ['أول ما توافق على الـ CV', 'أول ما توافقي على الـ CV'], ['ابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة', 'ابعتي 1️⃣ لو تمام أو 2️⃣ لو عايزة تعدّلي حاجة'],
+  ['يقدروا يكلموك، ابعتلي ', 'يقدروا يكلموكي، ابعتيلي '], ['اللي عايزهم في الـ CV', 'اللي عايزاهم في الـ CV'], ['ابعت «تخطي» لو مش عايز', 'ابعتي «تخطي» لو مش عايزة'],
+  ['ابعته تاني في سطر واحد', 'ابعتيه تاني في سطر واحد'], ['أو ابعت «تخطي»', 'أو ابعتي «تخطي»'], ['وأي سؤال تقدر تتخطاه', 'وأي سؤال تقدري تتخطيه'], ['تقدر تختار «عدّل» وتضيفه', 'تقدري تختاري «عدّل» وتضيفيه'],
+  ['ابعت «اربط الإيميل» وهيوصلك', 'ابعتي «اربط الإيميل» وهيوصلك'], ['لو عايز تغيّر الإيميل ابعت «افصل', 'لو عايزة تغيّري الإيميل ابعتي «افصل'], ['لو محتاج حاجة ابعت «مساعدة»', 'لو محتاجة حاجة ابعتي «مساعدة»'],
 ];
 export const forWomanAr = (text: string): string => FOR_WOMAN.reduce((all, [man, woman]) => all.replaceAll(man, woman), text);
