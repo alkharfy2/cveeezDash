@@ -9,7 +9,7 @@ import { cairoAt } from '../sanad/alloc/config';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import { chatStyle } from '../sanad/funnel/store';
 import * as copy from '../sanad/funnel/copy';
-import { sharesWithEmployers, type FunnelState } from '../sanad/funnel/types';
+import { sharesWithEmployers, type FunnelState, type JobSuggestion } from '../sanad/funnel/types';
 import { consentNoticeVersion } from '../sanad/funnel/question-dispatch';
 import { talentRow } from '../sanad/talent/pool';
 import { talentCard } from '../sanad/talent/row';
@@ -124,7 +124,8 @@ async function theJobs() {
   has(await d.say('3'), 'اختيارك: مشرف نظافة.');
   const far = chat({ jobs: [[job(1, { elsewhere: true } as never)], [job(2)]] }); await far.say('خياطة، سنتين، القاهرة');
   has(await far.say('1'), 'مفيش دلوقتي إعلان', 'في القاهرة. أقرب وظيفة ليك في مكان تاني:', 'لو مناسبة ليك، اكتب 1.\nلو بعيدة، اكتب «بعيد».');
-  has(await far.say('بعيد'), 'أنهي محافظة؟'); has(await far.say('الشرقية'), 'دي أقرب وظيفة ليك:', 'لو مش مناسبة، اكتب «لا».');
+  // The city was named already, so it is not asked again: what is true there, and what they can do.
+  has(await far.say('بعيد'), 'مفيش دلوقتي إعلان', 'في القاهرة، فمش هطلب من حضرتك اشتراك.', '«بلّغني»'); has(await far.say('الشرقية'), 'دي أقرب وظيفة ليك:', 'لو مش مناسبة، اكتب «لا».');
   // No job, no price; one look a day until one fits.
   const none = chat({ jobs: [[], [], [job(1)]] }); await none.say('كاشير، سنتين، اسوان');
   const nothing = await none.say('1'); has(nothing, 'مفيش دلوقتي إعلان كاشير في أسوان، فمش هطلب من حضرتك اشتراك.', '«بلّغني»'); lacks(nothing, '250');
@@ -177,6 +178,49 @@ async function beforeItArrived() {
   // Three photos of one CV get one line.
   const photos = chat(); await photos.say('السلام عليكم'); has(await photos.send('image'), 'وصلني الملف'); assert.equal(await photos.send('image'), ''); assert.equal(await photos.send('image'), ''); assert.equal(photos.state.cvParts.length, 3);
   console.log('✓ what they write before our reply reached them');
+}
+
+/** What the first evening's customers wrote (2026-12-25), in other people's words. */
+async function theFirstEvening() {
+  const away = (n: number) => job(n, { elsewhere: true, placeAr: 'القاهرة' } as Partial<JobSuggestion>), far = [away(1), away(2), away(3)];
+  const toFar = async (more: (JobSuggestion[] | null)[] = []) => { const c = chat({ jobs: [far, ...more] }); await c.say('سكرتارية، سنتين، الغربية'); has(await c.say('1'), 'في مكان تاني'); return c; };
+  // Their own place, and no other: said once, never asked for again.
+  for (const said of ['انا من الغربيه ما ينفعشي القاهره', 'في محافظتي طبعا', 'القاهرة بعيدة عليا', 'بعيد']) {
+    const c = await toFar([far]), answer = await c.say(said); has(answer, 'مفيش دلوقتي إعلان', 'في الغربية', '«بلّغني»'); lacks(answer, 'أنهي محافظة', 'مكان تاني');
+    assert.equal(c.state.guided!.step, 'none', said);
+  }
+  const why = await toFar(); await why.say('ولا وظيفة'); has(await why.say('المكان'), 'في الغربية', '«بلّغني»');
+  // «مش هقدر أدفع» is about the money, wherever the job is.
+  const money = await toFar(); await money.say('1'); lacks(await money.say('مش هقدر ادفع دلوقتي'), 'مفيش دلوقتي إعلان'); assert.equal(money.state.guided!.near, undefined);
+  has(await money.say('القاهرة بعيدة'), 'مفيش دلوقتي إعلان', 'في الغربية', '«بلّغني»');
+  for (const said of ['مش هقدر ادفع', 'مش هينفع دلوقتي', 'ما ينفعش أدفع بعد الشغل؟']) assert.equal(hear.saidPlace(said).refused, false, said);
+  for (const said of ['مش هقدر اروح القاهرة', 'مش هينفع في كفر الشيخ', 'ما ينفعشي القاهره خالص', '6 اكتوبر بعيدة', 'كفر الشيخ بعيدة عليا']) assert.deepEqual(hear.saidPlace(said), { place: null, refused: true }, said);
+  // The daily look keeps to it too; another governorate of theirs opens the search again.
+  const later = await toFar([far, far]); await later.say('بعيد'); await later.say('بلغني'); later.wait(24 * 3_600_000); assert.equal(await later.tick(), '', 'a job in the place they refused is no news');
+  has(await later.say('طب شوف في الجيزة'), 'في الجيزة'); assert.equal(later.state.guided!.near, undefined);
+  // Any work in their own city, after a list from another one.
+  const any = await toFar([[job(1)]]); has(await any.say('مفيش اي شغل في الغربية'), 'دي أقرب وظيفة ليك');
+  // Where they live, not where they worked.
+  const zayed = chat(); await zayed.say('السلام عليكم'); await zayed.say('كنت شغال امن قبل كده في الشيخ زايد... من الدقهليه'); assert.equal(zayed.state.jobSearch!.place!.governorate, 'dakahlia');
+  assert.equal(hear.saidPlace('انا من المنيا وعايز شغل في القاهرة').place!.governorate, 'cairo'); assert.equal(hear.saidPlace('كنت شغال في القاهرة').place!.governorate, 'cairo');
+  assert.deepEqual(hear.saidPlace('ما ينفعش القاهرة'), { place: null, refused: true }); assert.equal(hear.saidPlace('القاهرة').refused, false);
+  // A woman who only says what she did is not shown a job for men.
+  const worked = chat(); await worked.say('السلام عليكم'); await worked.say('كنت شغاله في محل ملابس'); assert.equal(worked.state.heardGender, 'female');
+  // «من غير» after the data was shown is about the years.
+  const none = chat(); await none.say('السلام عليكم'); await none.say('امن'); await none.say('اسكندرية'); await none.say('من غير'); assert.equal(none.state.guided!.years, 0);
+  const idle = chat(); await idle.say('السلام عليكم'); has(await idle.say('مش بشتغل\nمعنديش\nأسوان'), 'تحب أدوّرلك على شغل إيه؟');
+  // The pay, the way people say it.
+  for (const [said, pay] of [['10', 10_000], ['من عشرة انا عندي اولاد', 10_000], ['8 الاف', 8000], ['6000', 6000], ['عندي 3 اولاد', null], ['1', null]] as const) assert.equal(hear.saidSalary(said, true), pay, said);
+  assert.equal(hear.saidSalary('10'), null, 'not asked');
+  const pay = chat(); await pay.say('امن، سنتين، اسكندرية'); await pay.say('1'); await pay.say('ولا وظيفة'); await pay.say('2'); has(await pay.say('من عشرة'), 'دي أقرب'); assert.equal((pay.calls.at(-1)!.args[2] as { minSalary: number }).minSalary, 10_000);
+  // Weak English under the list: the next one is Arabic only.
+  const arabic = chat(); await arabic.say('كول سنتر، سنتين، القاهرة'); await arabic.say('1'); has(await arabic.say('بس أنا ضعيف في اللغة الإنجليزية'), 'دي أقرب'); assert.equal((arabic.calls.at(-1)!.args[0] as { arabicOnly?: boolean }).arabicOnly, true);
+  // The work they want instead, in words Sanad does not know: asked for in a word or two, then the ways out; never the same question again.
+  const other = chat(); await other.say('امن، سنتين، الدقهلية'); await other.say('1'); await other.say('ولا وظيفة'); has(await other.say('3'), 'تحب أدوّرلك على شغل إيه؟');
+  has(await other.say('عايز اركب مع حد بيوصل حاجات وانزلها معاه'), 'مفهمتش الشغلانة'); has(await other.say('اللي بيركب مع العربيه ده'), 'الاختيار الأول : 1️⃣');
+  // A craft with no ads of its own is not «عمال إنتاج».
+  has(await chat().say('صنايعي الوميتال من اسكندرية'), 'لسه مش عندي');
+  console.log('✓ the first evening: their own place, the years, the pay, weak English');
 }
 
 async function theOffer() {
@@ -377,7 +421,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, beforeItArrived, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, beforeItArrived, theFirstEvening, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();
