@@ -34,7 +34,8 @@ async function budgetedProviders() {
     import('../../src/lib/firebase-admin.js'), import('../../src/lib/sanad/llm/providers/index.js'),
   ]);
   const { getAdminDb } = appModule(firebaseModule), { getSanadLlmProviders } = appModule(providerModule);
-  return getSanadLlmProviders(process.env, { db: getAdminDb(), pool: 'free' });
+  // Our own cost, not a visitor's: in the 'free' pool a run was counted against the default visitors' limit and sent the owner a false «70%» alarm (2026-12-25).
+  return getSanadLlmProviders(process.env, { db: getAdminDb(), pool: 'paid' });
 }
 export async function runEvaluation(name: string, argv: string[], evaluate: (providers: readonly SanadLlmProvider[]) => Promise<EvalResult>, runtime: EvalRuntime = {}) {
   const log = runtime.log ?? console.log;
