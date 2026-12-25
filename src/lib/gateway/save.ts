@@ -14,7 +14,8 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - atomic dedup via docRef.create() (not exists()+set())
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
-import { comesBack, isStopRequest, isErasureRequest, searchObjection, withdrawSearch, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
+import { comesBack, isStopRequest, isErasureRequest, refusesSharing, searchObjection, withdrawSearch, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
+import { CUSTOMER_SAID_NO, TALENT_OPTOUTS, type TalentOptOut } from '@/lib/sanad/talent/optout';
 import { recordProtectedInbound } from './retention';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
@@ -375,6 +376,11 @@ export async function saveGatewayInboundMessage(
     if (control === 'erasure' && subjectId) tx.set(
       db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId),
       { revoked: true, revokedAt: now.toDate(), reason: 'erasure' });
+    // «ماتبعتوش ملفي لشركات» counts whoever holds the chat: the funnel does not read a chat that staff hold (#166).
+    if (subjectId && !owned && messageType === 'text' && refusesSharing(text)) {
+      const no: TalentOptOut = { out: true, subjectId, byUid: CUSTOMER_SAID_NO, atMs: tsMs };
+      tx.set(db.collection(TALENT_OPTOUTS).doc(existing?.convId ?? conversationIdFor('gateway', conversationId)), no);
+    }
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
     if (quotedRef) savedMessage.quotedRef = quotedRef;
     if (isPrivate) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;

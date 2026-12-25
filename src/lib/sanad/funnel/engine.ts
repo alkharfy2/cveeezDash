@@ -26,7 +26,7 @@ import { cardTextAr, demographicsShown, handoffNoteAr, profileFromWords, refresh
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type Avoid, type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
-  type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
+  sharesWithEmployers, type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
 } from './types';
 
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
@@ -2061,6 +2061,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** «شغل مبيعات في طنطا» is a search even after the payment methods; anything vaguer there is about the payment. */
   function namesFieldAndPlace(text: string): boolean { const { field, place } = searchChoices(text); return !!field && !!place; }
   /** Shared deterministic intents run before stage-specific free-text intake. */
+  /** What holds for this person: an older yes, or a no to the sharing, means their data stays with the job search. */
+  const privacyDetails = (): string => s.noSharingAtMs != null || s.consent && !sharesWithEmployers(s.consent.version) ? copy.PRIVACY_DETAILS_JOBS_ONLY : copy.PRIVACY_DETAILS;
   async function answerConversation(text: string): Promise<boolean> {
     if (grammar.looksLikeJobPost(text)) return false;
     if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
@@ -2076,6 +2078,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const shortCommand = text.trim().length < 120;
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
     const consentAsked = s.stage === 'consent' || s.stage === 'job_search' && !!s.jobSearch?.offeredFor;
+    if (s.stage !== 'new' && grammar.refusesSharing(text)) {
+      s.noSharingAtMs = now; event('sharing_refused');
+      if (!consentAsked) return say(s.stage === 'active' ? copy.NO_SHARING : copy.NO_SHARING + '\n\n' + stagePrompt());
+      // «موافق بس ماتبعتوش رقمي لشركات»: the yes to everything else counts now. «لحد» may mean the outside servers too: asked again.
+      if (!/^\s*(?:(?:انا|تمام|ماشي|اه|أه|ايوه|أيوه)\s+)?موافق/u.test(text) || !/شرك|طرف|جه[اة]|موقع/u.test(text) || !processingReplyIsCurrent()) return say(copy.NO_SHARING + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
+      s.unknownCount = 0; reply(copy.NO_SHARING); await grantProcessing(text); return true;
+    }
     // A no in their own words: the consent question itself records it.
     if (consentAsked && grammar.refusesAnalysis(text)) return false;
     if (s.stage === 'paywall' && !entitled() && grammar.asksHiringGuarantee(text)) {
@@ -2185,10 +2194,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (consentAsked) return say(copy.CONSENT_DETAILS);
       // Typed right after «موافق»: the details must not be the last thing they read, or they lose the step they were on.
       if (s.stage === 'paywall') await offerTerms();
-      return contextual(copy.PRIVACY_DETAILS, '\n\n');
+      return contextual(privacyDetails(), '\n\n');
     }
     if (shortCommand && (consentAsked || s.stage === 'refused') && grammar.analysisQuestion(text)) {
-      return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
+      return say(consentAsked ? copy.CONSENT_DETAILS : privacyDetails() + '\n\n' + copy.REFUSED_HINT);
     }
     if (shortCommand && s.stage === 'consent' && grammar.consentClarification(text)) {
       // Canned help/how questions never escalate (audit I5); other «explain» wording counts toward a human.

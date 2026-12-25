@@ -29,7 +29,7 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
-export const CONSENT_NOTICE_VERSION = 'consent-v4';
+export const CONSENT_NOTICE_VERSION = 'consent-v5';
 /** The notices that also said «your file goes to companies that hire, and a nameless summary shows on cveeez.net».
  * A yes to an older notice (v2–v4: «used only to find you work») never puts anybody in the talent pool. */
 export const SHARING_NOTICE_VERSIONS = ['consent-v5', 'consent-v5-file', 'consent-v5-details'] as const;
@@ -377,6 +377,8 @@ export interface FunnelState {
   /** When we asked «ابعت 1 للمسح، أو 2 نكمّل». Asking for the erasure once more within the day erases at once. */
   erasureAskedAtMs?: number | null;
   consent: ConsentSnapshot | null;
+  /** They asked us not to send their file to companies. The rest of their yes stands (absent = never asked). */
+  noSharingAtMs?: number;
   /** The latest processing notice; optional for states written before question fencing. */
   processingNotice?: (QuestionDispatch & { version?: string }) | null;
   cardQuestion?: QuestionDispatch | null;
@@ -479,7 +481,7 @@ export const FUNNEL_EVENT_NAMES = [
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
-  'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered',
+  'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered', 'sharing_refused',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

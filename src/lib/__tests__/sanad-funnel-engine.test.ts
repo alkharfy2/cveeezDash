@@ -633,13 +633,13 @@ async function main(): Promise<void> {
     // Privacy is a fixed text wherever it is asked, and «nobody may analyse it» is a no.
     for (const said of ['بياناتي بتروح فين ومين بيشوفها', 'مين هيشوف بياناتي', 'هتعملوا ايه ببياناتي', 'يعني ايه سيرفرات خارجيه', 'هي بياناتي في امان؟', 'انتو بتحللوا ايه بالظبط']) {
       const f = shop({ kind: 'answer', text: 'بياناتك مش بتتشارك مع حد.' }), offered = await run(at(), inbound(said), f);
-      assert.equal(text(offered), copy.PRIVACY_DETAILS + '\n\n' + copy.paywallMenuAr(OFFER), said); assert.equal(count(f, 'answerQuestion'), 0, said);
+      assert.equal(text(offered), copy.PRIVACY_DETAILS_JOBS_ONLY + '\n\n' + copy.paywallMenuAr(OFFER), said); assert.equal(count(f, 'answerQuestion'), 0, said);
       const asked = await run({ ...state('consent'), consent: null }, inbound(said), shop()); assert.equal(text(asked), copy.CONSENT_DETAILS, said); assert.equal(asked.state.stage, 'consent'); assert.equal(asked.consents.length, 0);
     }
     for (const said of ['مش عايز حد يحلل بياناتي', 'لا مش عايز حد يشوف بياناتي', 'مش موافق تحللوا بياناتي']) {
       const no = await run({ ...state('consent'), consent: null }, inbound(said), shop());
       assert.equal(no.state.stage, 'refused', said); assert.equal(no.consents[0]?.decision, 'refused'); assert.equal(no.state.consent, null); assert.equal(text(no), copy.CONSENT_REFUSED);
-      const listed = { ...state('job_search'), consent: null, processingNotice: { atMs: 1, inboundId: 'fixture', sentAtMs: 1, version: 'consent-v4' }, jobSearch: { field: { track: 'accounting' as const, roleId: null }, place: { governorate: 'cairo' as const, metro: null }, offeredFor: 'accounting' as const } } as FunnelState;
+      const listed = { ...state('job_search'), consent: null, processingNotice: { atMs: 1, inboundId: 'fixture', sentAtMs: 1, version: 'consent-v5' }, jobSearch: { field: { track: 'accounting' as const, roleId: null }, place: { governorate: 'cairo' as const, metro: null }, offeredFor: 'accounting' as const } } as FunnelState;
       const search = await run(listed, inbound(said), shop()); assert.equal(text(search), copy.SEARCH_CONSENT_REFUSED, said); assert.equal(search.consents[0]?.decision, 'refused'); assert.equal(search.state.consent, null);
     }
 
@@ -1126,7 +1126,7 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
-    assert.equal(r.consents[0].version, 'consent-v4'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+    assert.equal(r.consents[0].version, 'consent-v5'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
   }
   for (const stage of ['onboarding', 'active'] as const) {
     const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };
@@ -1295,12 +1295,12 @@ async function main(): Promise<void> {
     const f = fake(); const upload = file(type);
     const early = await run(initial, inbound('بدور على شغل', type, upload), f);
     assert.equal(text(early), copy.EARLY_FILE_NOTICE);
-    assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v4-file');
+    assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v5-file');
     // A no deletes the unopened file and keeps the lead; it is not an erasure request (campaign 2026-12-22).
     const objection = await run(early.state, inbound('مش موافق'), f);
     assert.ok(!objection.erase); assert.equal(objection.state.stage, 'refused'); assert.equal(text(objection), copy.CONSENT_REFUSED);
     assert.deepEqual(objection.purgeFileIds, [upload.fileId]); noAi(f);
-    assert.equal((await run(early.state, inbound('1'), f)).state.consent?.version, 'consent-v4-file');
+    assert.equal((await run(early.state, inbound('1'), f)).state.consent?.version, 'consent-v5-file');
   }
   {
     const f = fake(); const pdf = file('pdf');
@@ -1460,7 +1460,7 @@ async function main(): Promise<void> {
       assert.equal(result.state.preview, null); assert.equal(result.state.profile, null);
       assert.equal(result.state.consent, null); assert.deepEqual(result.consents, []);
       assert.equal(text(result), (index > 2 ? copy.HELLO + '\n' : '') + listed(preview.items));
-      assert(!text(result).includes('https')); assert(!/^\d\./mu.test(text(result)), 'no list numbers: «1» is the consent answer');
+      assert(!text(result).replace(copy.PRIVACY_URL, '').includes('https'), 'the privacy page is the only link'); assert(!/^\d\./mu.test(text(result)), 'no list numbers: «1» is the consent answer');
       // The consent question came in the same message: one «موافق» / «1» after it is enough.
       const agreed = await run(result.state, inbound(index % 2 ? '1' : 'موافق'), fake());
       assert.equal(agreed.consents[0]?.decision, 'granted'); assert.equal(agreed.state.jobSearch, null);
@@ -1517,7 +1517,7 @@ async function main(): Promise<void> {
     const notice = await run(empty.state, inbound('كمّل'), f);
     assert.equal(text(notice), copy.CONSENT_NOTICE); assert.equal(notice.state.consent, null);
     assert.deepEqual(notice.events.map(e => e.name), ['consent_asked']);
-    assert.ok(text(notice).length < 180);
+    assert.ok(text(notice).length < 280, 'short enough to be read: the page has the rest');
     assert.ok(text(notice).includes('على سيرفرات خارجية'));
     assert.ok(!text(notice).includes('مصر'));
     assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
@@ -1599,8 +1599,8 @@ async function main(): Promise<void> {
       assert.equal(text(details), copy.CONSENT_DETAILS); assert.equal(details.state.consent, null);
       assert.equal(details.consents.length, 0); assert.equal(details.state.stage, 'consent');
       const decision = await run(details.state, inbound('٢'), f);
-      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v4-details');
-      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v4-details');
+      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v5-details');
+      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v5-details');
     }
     // Campaign 2026-12-23: «للتفاصيل اكتب «خصوصية»» and «لإيقافها اكتب «وقف»» were read as orders. Nothing is quoted as the thing to write,
     // and after the yes the details end with the step they were on.
@@ -1609,10 +1609,10 @@ async function main(): Promise<void> {
     for (const disclosed of ['Google', 'سيرفرات خارجية', 'كلمة وقف', '٩٠ يوم', 'نمسح بياناتك', '٣٠ يوم']) assert.ok(copy.PRIVACY_DETAILS.includes(disclosed), disclosed);
     {
       const after = await run(state('awaiting_cv'), inbound('خصوصية'), f);
-      assert.equal(text(after), copy.PRIVACY_DETAILS + '\n\n' + copy.ASK_CV); assert.equal(after.state.stage, 'awaiting_cv');
+      assert.equal(text(after), copy.PRIVACY_DETAILS_JOBS_ONLY + '\n\n' + copy.ASK_CV); assert.equal(after.state.stage, 'awaiting_cv');
       const card = state('card'); card.profile = structuredClone(extracted); assert.ok(text(await run(card, inbound('خصوصيه'), f)).endsWith(copy.CARD_REASK));
-      assert.equal(text(await run(state('job_search'), inbound('خصوصية'), f)), copy.PRIVACY_DETAILS + '\n\n' + copy.ASK_JOB_SEARCH);
-      const teacher = await run({ ...state('job_search'), jobSearch: null }, inbound('مدرس خصوصي'), f); assert.ok(!text(teacher).includes(copy.PRIVACY_DETAILS));
+      assert.equal(text(await run(state('job_search'), inbound('خصوصية'), f)), copy.PRIVACY_DETAILS_JOBS_ONLY + '\n\n' + copy.ASK_JOB_SEARCH);
+      const teacher = await run({ ...state('job_search'), jobSearch: null }, inbound('مدرس خصوصي'), f); assert.ok(!text(teacher).includes('مقدّمي خدمة زي Google'));
     }
     { // Codex review 9. «عايز تمسحوا بياناتي» is confirmed; a yes with more under it is no consent; and it is heard after «وقف» too.
       const asked = await run(notice.state, inbound('عايز تمسحوا بياناتي'), f); assert.equal(text(asked), copy.CONFIRM_ERASURE); assert.equal(asked.state.stage, 'confirming_control');
@@ -3215,5 +3215,35 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   const g = sale(); g.services.answerQuestion = async () => ({ kind: 'answer', text: 'مفهوم' }); assert.equal(text(await run(chose, inbound('السعر عالي عليا دلوقتي بصراحة'), g)), 'مفهوم');
 }
 console.log('✓ owner Dec-24: Sanad explained before the consent, the talent network where nothing suits, a field without a city, no receipt after a no');
+// #166: one consent that names the companies, and a no to the sharing alone.
+{
+  const f = fake(), asked = state('consent'); asked.consent = null; asked.processingNotice = { atMs: 1, inboundId: 'fixture', sentAtMs: 1, version: 'consent-v5' };
+  for (const notice of [copy.CONSENT_NOTICE, copy.EARLY_FILE_NOTICE, copy.CONSENT_DETAILS]) {
+    assert(/ملفك ورقمك لشركات|بنبعت لها اسمك ورقمك/u.test(notice), 'the question itself names the companies and the phone'); assert(notice.includes(copy.PRIVACY_URL)); assert(!notice.includes('بس عشان يدوّرلك'));
+    assert(notice.endsWith('2️⃣ مش موافق'), 'the choices stay last');
+  }
+  const plain = await run(asked, inbound('1'), f); assert.equal(plain.state.consent?.version, 'consent-v5'); assert.equal(plain.state.noSharingAtMs, undefined);
+  // Asked with the older words, answered after this one went live: the yes is a yes to what they read.
+  const before = structuredClone(asked); before.processingNotice!.version = 'consent-v4';
+  assert.equal((await run(before, inbound('1'), f)).state.consent?.version, 'consent-v4');
+  // The yes counts for everything else.
+  const but = await run(asked, inbound('موافق بس ماتبعتوش رقمي لشركات'), f);
+  assert.equal(but.state.consent?.version, 'consent-v5'); assert(but.state.noSharingAtMs); assert.equal(but.consents[0].decision, 'granted'); assert(text(but).startsWith(copy.NO_SHARING));
+  // No yes yet: the question stays open, and a yes after it does not bring the sharing back.
+  const no = await run(asked, inbound('مش عايز بياناتي تروح لشركات'), f);
+  assert.equal(no.state.consent, null); assert.equal(no.state.stage, 'consent'); assert.equal(text(no), copy.NO_SHARING + '\n\n' + copy.CONSENT_REASK);
+  const yes = await run(no.state, inbound('1'), f); assert.equal(yes.state.consent?.version, 'consent-v5'); assert(yes.state.noSharingAtMs);
+  // Later, at the offer and in the subscription: the step they are on is kept, nothing is stopped or erased.
+  const paywall = state('paywall'); paywall.consent!.version = 'consent-v5'; paywall.profile = structuredClone(extracted);
+  const later = await run(paywall, inbound('ماتبعتوش ملفي لاي شركة'), f);
+  assert(later.state.noSharingAtMs); assert.equal(later.state.stage, 'paywall'); assert(text(later).startsWith(copy.NO_SHARING)); assert.equal(later.state.stoppedAtMs, null); assert.equal(later.state.erasureRequestedAtMs, null);
+  const active = state('active'), paid = await run(active, inbound('بلاش تشاركوا بياناتي مع شركات'), f); assert.equal(text(paid), copy.NO_SHARING); assert.equal(paid.state.stage, 'active');
+  // «خصوصية» says what holds for this person.
+  assert(text(await run(paywall, inbound('خصوصية'), f)).includes(copy.PRIVACY_DETAILS));
+  const old = state('paywall'); old.consent!.version = 'consent-v4'; old.profile = structuredClone(extracted);
+  assert(text(await run(old, inbound('خصوصية'), f)).includes(copy.PRIVACY_DETAILS_JOBS_ONLY), 'an older yes never covered companies');
+  assert(text(await run(later.state, inbound('خصوصية'), f)).includes(copy.PRIVACY_DETAILS_JOBS_ONLY));
+}
+console.log('✓ #166: the consent names the companies; «ماتبعتوش ملفي لشركات» ends the sharing and nothing else');
 console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

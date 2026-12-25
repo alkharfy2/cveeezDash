@@ -11,15 +11,15 @@ import { SANAD_CONVERSATIONS_COLLECTION, type Conversation } from '../funnel/sto
 import { SHARING_NOTICE_VERSIONS, sharesWithEmployers } from '../funnel/types';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL } from '../match/reasons';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
+import { TALENT_OPTOUTS, type TalentOptOut } from './optout';
 import { MILITARY_LABEL_AR, NOTICE_LABEL_AR, talentCard, yearsAr, type TalentCard, type TalentRow } from './row';
 
 export const TALENT_SHARES = 'sanad_talent_shares';
-export const TALENT_OPTOUTS = 'sanad_talent_optouts';
 export const TALENT_REQUESTS = 'sanad_talent_requests';
 export const POOL_CAP = 3_000, SHARES_CAP = 500, EXPORT_CAP = 100;
 
 const FIELDS = ['subjectId', 'purge', 'gateway', 'updatedAtMs', 'state.synthetic', 'state.consent', 'state.erasureRequestedAtMs', 'state.freshStartAtMs',
-  'state.stoppedAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers'] as const;
+  'state.stoppedAtMs', 'state.noSharingAtMs', 'state.lastGenuineInboundMs', 'state.profile', 'state.profileConfirmedAtMs', 'state.onboarding.answers'] as const;
 type PoolDoc = Pick<Conversation, 'subjectId' | 'purge' | 'gateway' | 'updatedAtMs' | 'state'>;
 export interface TalentShare { company: string; jobTitle: string; byUid: string; atMs: number; convIds: string[]; subjectIds: string[] }
 
@@ -27,7 +27,7 @@ export interface TalentShare { company: string; jobTitle: string; byUid: string;
 export function talentRow(id: string, doc: Partial<PoolDoc> | undefined): TalentRow | null {
   const s = doc?.state, p = s?.profile;
   if (!doc?.gateway || !s || !p || s.synthetic || !s.consent || !sharesWithEmployers(s.consent.version)) return null;
-  if (erasureActive(s, doc.purge) || s.stoppedAtMs != null) return null;
+  if (erasureActive(s, doc.purge) || s.stoppedAtMs != null || s.noSharingAtMs != null) return null;
   const facts = (type: string) => (p.facts ?? []).filter(fact => fact.type === type).map(fact => fact.valueAr).slice(0, 4);
   const answers = s.onboarding?.answers;
   return {
@@ -112,7 +112,8 @@ export async function exportTalent(db: Firestore, input: { ids: string[]; compan
 export async function setTalentOut(db: Firestore, input: { id: string; out: boolean; byUid: string; nowMs: number }): Promise<boolean> {
   const conv = await db.collection(SANAD_CONVERSATIONS_COLLECTION).doc(input.id).get();
   if (!conv.exists) return false;
-  await db.collection(TALENT_OPTOUTS).doc(input.id).set({ out: input.out, subjectId: subjectOf(conv), byUid: input.byUid, atMs: input.nowMs });
+  const optOut: TalentOptOut = { out: input.out, subjectId: subjectOf(conv), byUid: input.byUid, atMs: input.nowMs };
+  await db.collection(TALENT_OPTOUTS).doc(input.id).set(optOut);
   return true;
 }
 
