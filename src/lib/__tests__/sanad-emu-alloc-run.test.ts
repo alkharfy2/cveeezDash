@@ -164,6 +164,15 @@ async function main() {
     assert.equal(run.assignments?.find(a => a.convId === test)?.channel, 'kit');
     assert(run.assignments?.every(a => a.employerName === null));
   });
+  await scenario('the job they chose in the guided chat and already have the way to apply for is not given again (#170)', async db => {
+    const convId = await customer(db), other = await customer(db), chosen = await vacancy(db), next = await vacancy(db), conversation = db.doc(`sanad_conversations/${convId}`);
+    const plan = async () => (await loadAllocationSnapshot(db, { nowMs, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: DEFAULT_MATCH_POLICY })).jobs.find(j => j.job.vacancyId === chosen.vacancyId)!.heldBy.live;
+    await conversation.update({ 'state.style': 'guided', 'state.guided': { step: 'done', chosen: { vacancyId: chosen.vacancyId, track: 'accounting', roleId: 'acc_general', ad: {}, titleAr: 'محاسب', employerAr: null, placeAr: null } } });
+    assert.deepEqual(await plan(), [], 'chosen, and the way to apply never went out: the list may bring it');
+    await conversation.update({ 'state.guided.routeSent': true }); assert.deepEqual(await plan(), [convId]);
+    const given = (await runAllocation(db, { ...options, mode: 'run' })).assignments!.map(a => [a.convId, a.vacancyId].join()).sort();
+    assert.deepEqual(given, [[convId, next.vacancyId], [other, chosen.vacancyId], [other, next.vacancyId]].map(pair => pair.join()).sort());
+  });
   await scenario('exhausted budget leaves a partial run that cron may resume', async db => {
     await customer(db); await vacancy(db);
     const partial = await runAllocation(db, { ...options, mode: 'run', budgetMs: 0 });
