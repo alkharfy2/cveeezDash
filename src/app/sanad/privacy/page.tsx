@@ -48,7 +48,7 @@ export default function SanadPrivacyPage() {
         <h3 className="font-semibold">Other processors</h3>
         <p>To understand your messages, answer you, read your CV and tailor it, Sanad uses AI providers whose terms forbid training on your data: Anthropic, paid Google Gemini, and Groq for voice notes. They never receive your Google token or Gmail data.</p>
         <ul className="list-disc space-y-1 pl-5">
-          <li><b>From your first message:</b> Sanad&apos;s first message says that it reads your messages with AI. Anthropic receives the messages you type, the last lines of the chat, and short notes about the job you want. We remove phone numbers, email addresses and links first. The notes and the last lines stay in your Sanad file and are deleted with it.</li>
+          <li><b>From your first message:</b> Sanad&apos;s first message says that it reads your messages with AI. Anthropic receives the messages you type, the last lines of the chat, and short notes about the job you want. We remove phone numbers, email addresses and links first. The notes and the last lines stay in your Sanad file and are deleted with it. If you send a voice note, the recording goes to Groq to be turned into text, and we then read that text like any message you typed.</li>
           <li><b>After you agree to the analysis:</b> the providers above also receive your messages, your CV, your voice notes and job text.</li>
           <li><b>Stopping it:</b> tell Sanad «مش عايز ذكاء اصطناعي» on WhatsApp. It stops reading your messages with AI, empties those notes, and keeps answering you with fixed replies.</li>
         </ul>
@@ -83,7 +83,7 @@ export default function SanadPrivacyPage() {
           <li>الرمز متشفّر بـ AES-256-GCM ومفتاحه متشفّر بـ Google Cloud KMS وكل فك تشفير بيتسجل. طلبات Google عبر HTTPS. الموظفين مش بيشوفوا الرمز. البيانات في Google Cloud Firestore والملفات في Cloudflare R2 خاص بروابط مؤقتة؛ فريق صغير عنده وصول لدعم العملاء ومراجعة الجودة، ولو وافقت، لترشيحك لشركات بتوظّف.</li>
           <li>عشان نفهم رسايلك ونرد عليك ونقرا الـ CV ونفصّله بنستخدم Anthropic وGoogle Gemini المدفوع وGroq للملاحظات الصوتية بشروط تمنع التدريب على بياناتك، ومش بياخدوا رمز Google أو بيانات Gmail.
             <ul className="list-disc space-y-1 pr-5">
-              <li>من أول رسالة: سند بيقولك في أول رسالة إنه بيقرا رسايلك بالذكاء الاصطناعي. Anthropic بتاخد الرسايل اللي بتكتبها وآخر سطور المحادثة وملاحظات قصيرة عن الشغل اللي عايزه، بعد ما نشيل منها أرقام التليفونات والإيميلات واللينكات. الملاحظات والسطور دي بتفضل في ملفك عند سند وبتتمسح معاه.</li>
+              <li>من أول رسالة: سند بيقولك في أول رسالة إنه بيقرا رسايلك بالذكاء الاصطناعي. Anthropic بتاخد الرسايل اللي بتكتبها وآخر سطور المحادثة وملاحظات قصيرة عن الشغل اللي عايزه، بعد ما نشيل منها أرقام التليفونات والإيميلات واللينكات. الملاحظات والسطور دي بتفضل في ملفك عند سند وبتتمسح معاه. ولو بعتّ فويس، التسجيل بيروح لـGroq عشان يتحوّل لكلام مكتوب، وبعدها بنقرا الكلام ده زي أي رسالة كتبتها.</li>
               <li>بعد ما توافق على التحليل: المزوّدين دول بياخدوا كمان رسايلك والـ CV والملاحظات الصوتية ونص الوظيفة.</li>
               <li>عايز توقفها؟ اكتب لسند «مش عايز ذكاء اصطناعي»: مش هيقرا رسايلك بالذكاء الاصطناعي، وهيمسح الملاحظات دي، وهيكمّل معاك بردود جاهزة.</li>
             </ul>

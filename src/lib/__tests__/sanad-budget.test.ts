@@ -64,7 +64,7 @@ async function main() {
   // B7 / DECISIONS #40: per-provider caps inside the total. Anthropic $5, Gemini $10 by default.
   assert.deepEqual(DEFAULT_CAPS.llm.providerCaps, { anthropic: 5_000_000, 'gemini-paid': 30_000_000 });
   // #176: reading every message has a ceiling of its own, below Claude's, so the CVs and the answers keep their share.
-  assert.deepEqual(DEFAULT_CAPS.llm.taskCaps, { 'sanad.read-turn': 3_500_000 });
+  assert.deepEqual(DEFAULT_CAPS.llm.taskCaps, { 'sanad.read-turn': 3_500_000, 'sanad.voice-free': 1_000_000 });
   const tCaps = { ...caps, taskCaps: { reader: 10 } }, read9 = { ...EMPTY_LEDGER, spent: 60, tasks: { reader: { calls: 9, spent: 9 }, other: { calls: 1, spent: 51 } } };
   assert.equal(evaluateReserve(read9, 1, 'paid', tCaps, 'anthropic', 'reader').ok, true);
   assert.equal(evaluateReserve(read9, 2, 'paid', tCaps, 'anthropic', 'reader').reason, 'task_cap');

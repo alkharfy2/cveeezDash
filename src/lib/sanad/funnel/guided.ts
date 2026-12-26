@@ -67,6 +67,8 @@ export interface GuidedContext {
   queueFile(part: CvPart): void;
   runExtraction(): Promise<void>;
   transcribeVoice(m: InboundMessage): Promise<string | null>;
+  /** This message is a voice note's words. */
+  spoken(): boolean;
   textPart(text: string): CvPart;
   /** The job a model read in this message and Sanad does not have. */
   closedJob(): string | null;
@@ -904,6 +906,7 @@ export function createGuided(c: GuidedContext) {
     if (pick === null) return false;
     if (stopped) { await toMethod(); return done(); }
     if (!c.consentCurrent()) { if (!early()) ask(say.methodAr(!!s().cvParts.length, f())); return done(); }
+    if (c.spoken()) { ask(prompt()!); return done(); }
     g().method = pick; await c.grantProcessing(text); return true;
   }
   async function media(m: InboundMessage): Promise<boolean> {
@@ -913,7 +916,7 @@ export function createGuided(c: GuidedContext) {
     const under = (line: string): void => { if (fresh) c.go('job_search'); ask(fresh ? `${hello()}\n\n${line}\n\n${say.askAr(missing(), f())}` : `${line}\n\n${prompt()}`); };
     if (m.kind === 'voice') {
       if (step === 'old_cv') return false;
-      if (step !== 'questions' && step !== 'together') { under(say.voiceLaterAr(f())); return true; }
+      if (step !== 'questions' && step !== 'together') { under(m.unheard && m.unheard !== copy.VOICE_FAILED ? m.unheard : say.voiceLaterAr(f())); return true; }
       // The engine hears it like typed words, ours first (`heard`), and gives back only what nobody understood.
       const said = await c.transcribeVoice(m);
       if (said !== null) await otherwise({ ...m, kind: 'text', text: said });

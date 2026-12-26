@@ -80,6 +80,8 @@ export const FUNNEL_LIMITS = {
   maxAiAnswersPerDay: 12,
   /** Messages of one customer the reader reads in 24 h; then the rules alone (two bots talking to each other). */
   maxReadingsPerDay: 40,
+  /** Voice notes heard before the consent, for one customer in 24 h. */
+  maxEarlyVoicesPerDay: 10,
   /** Of a post's own text, for an answer about a job they were shown. */
   postDetailChars: 500,
   /** The free search has three different ways to ask before a person is paged (campaign 2026-12-22: 33 handoffs here). */
@@ -123,6 +125,10 @@ export interface InboundMessage {
   file: InboundFile | null;
   /** The type the sender's app gave the file: known also when it could not be downloaded (`file` is null). */
   mimeType?: string;
+  /** The text is a voice note's, heard before the consent: it is read like typed words, and never agrees to anything. */
+  spoken?: true;
+  /** This voice note could not be heard, and what to say about it. */
+  unheard?: string;
   /** When Sanad's newest message reached this customer, as known when the turn started. Absent: the transport does not know. */
   lastShownAtMs?: number;
 }
@@ -462,6 +468,10 @@ export interface FunnelState {
   reads?: true;
   /** When that line went out. */
   readsToldAtMs?: number;
+  /** #177: that line said that voice notes are heard as well, so they are, before the consent too. */
+  hears?: true;
+  /** The ones heard before the consent, for the day's limit. */
+  voices?: { sinceMs: number; count: number };
   /** They refused the analysis or the AI: no model reads or answers them until they agree. */
   noReading?: true;
   /** They said no to the analysis, went on writing, and got its question once more. */
@@ -515,7 +525,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
   'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered', 'sharing_refused',
-  'message_read', 'job_chosen', 'guided_method', 'guided_answer', 'guided_ready', 'guided_nudged',
+  'message_read', 'voice_heard', 'voice_unheard', 'job_chosen', 'guided_method', 'guided_answer', 'guided_ready', 'guided_nudged',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

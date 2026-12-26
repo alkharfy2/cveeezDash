@@ -22,7 +22,9 @@ export const job = (n: number, over: Partial<JobSuggestion> = {}, ad: NonNullabl
 
 export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string[] | null; profile?: ExtractedProfile; staff?: boolean; claim?: 'used'; terms?: typeof TERMS | null; phone?: string | null;
   /** #176: the classic chat, whether the reading is on, what the reader says of each message, and what the model answers. */
-  style?: FunnelState['style']; reads?: true; reader?: (input: ReaderInput) => Partial<Reading> | null; answer?: (question: string) => string | SalesAnswer | null }
+  style?: FunnelState['style']; reads?: true; reader?: (input: ReaderInput) => Partial<Reading> | null; answer?: (question: string) => string | SalesAnswer | null;
+  /** #177: what is heard in the next voice note; null = it cannot be heard. */
+  voice?: () => string | null }
 export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '18:00')) {
   let state: FunnelState = initialFunnelState({ nowMs: startMs, style: config.style ?? 'guided', reads: config.reads }), clock = startMs, id = 0;
   const calls: { name: string; args: unknown[] }[] = [], events: string[] = [];
@@ -41,7 +43,7 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
     claimExtraction: async () => config.claim ? { ok: false, reason: config.claim } : { ok: true },
     releaseExtraction: async () => undefined,
     extractCv: async (...args: unknown[]) => { note('extractCv', ...args); return config.profile ? { ok: true, profile: structuredClone(config.profile) } : { ok: false, error: 'not_cv' }; },
-    transcribe: async () => ({ ok: true, text: 'كاشير، سنتين، الجيزة' }),
+    transcribe: async (...args: unknown[]) => { note('transcribe', ...args); const said = config.voice ? config.voice() : 'كاشير، سنتين، الجيزة'; return said === null ? { ok: false, error: 'unavailable' } : { ok: true, text: said }; },
     transferSeen: async () => false,
     nextListTime: async () => cairoAt('2026-12-28', '10:00'),
     masterApproved: async () => ({ hash: 'h1', version: 1 }),
@@ -73,7 +75,7 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
     wait(ms: number) { clock += ms; },
     /** One message a minute; the answer arrives at once. */
     async say(text: string, over: object = {}) { clock += 60_000; return (await run(message('text', text, over))).text; },
-    async send(kind: InboundKind, text = '') { clock += 60_000; return (await run(message(kind, text))).text; },
+    async send(kind: InboundKind, text = '', over: object = {}) { clock += 60_000; return (await run(message(kind, text, over))).text; },
     /** Typed before the last question reached them. */
     async sayUndelivered(text: string) { clock += 60_000; return (await run(message('text', text), false)).text; },
     async input(input: FunnelInput) { return run(input); },

@@ -99,7 +99,35 @@ const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
   skill: 'ضيف مهارة', education: 'ضيف مؤهل دراسي', project: 'ضيف مشروع', language: 'ضيف لغة', generic: 'ضيف',
 };
 
+/** What Whisper writes for silence and music, learned from subtitles: never what a customer said («اشتركوا في القناة» would open the payment). */
+const NOT_SPEECH = /نانسي قنقر|(?:اشترك\S*|لايك).*(?:قناه|القناه)|(?:للمشاهده|المشاهده|مشاهدتكم|متابعتكم)$|^(?:موسيقي|تصفيق|صمت|\S)$/u;
+/** #177: may this voice note be heard before the consent? Only for whoever is told so in the first message, which goes out with this very reply when it is their first. */
+function hearsEarly(s: FunnelState, m: InboundMessage, adLead: boolean): boolean {
+  return m.kind === 'voice' && !!s.reads && (!!s.hears || s.readsToldAtMs == null) && !s.noReading && !s.synthetic && !s.consent && !s.paid && s.owner === 'sanad'
+    && !s.pendingControl && !erasureActive(s) && ['new', 'routing', 'job_search', 'consent', 'paywall'].includes(s.stage) && !(adLead && s.stage === 'new');
+}
+/** One message of theirs, or one event. A voice note that may be heard becomes the words they would have typed, and everything after that is the same for both. */
 export async function step(state: FunnelState, input: FunnelInput, services: FunnelServices): Promise<StepResult> {
+  if (input.kind !== 'inbound' || !hearsEarly(state, input.message, input.adLead)) return turn(state, input, services);
+  const { message } = input, { file } = message, now = message.atMs;
+  const day = state.voices && now - state.voices.sinceMs < 24 * 3_600_000 ? state.voices : { sinceMs: now, count: 0 };
+  let text = '', unheard: string = copy.VOICE_FAILED, asked = false;
+  if (!file || file.durationBoundSec == null) unheard = copy.VOICE_FORMAT;
+  else if (file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) unheard = copy.VOICE_TOO_LONG;
+  else if (day.count >= FUNNEL_LIMITS.maxEarlyVoicesPerDay) unheard = copy.WRITE_PLEASE;
+  else {
+    asked = true;
+    const heard = await service('transcribe', () => services.transcribe(file, { pool: 'free' }), unavailable);
+    if (heard.ok && heard.text.trim() && !NOT_SPEECH.test(normalizeLoose(heard.text).trim())) text = [message.text.trim(), heard.text.trim()].filter(Boolean).join('\n');
+  }
+  const result = await turn(state, { ...input, message: text ? { ...message, kind: 'text', text, file: null, spoken: true } : { ...message, unheard } }, services);
+  if (asked) result.state.voices = { sinceMs: day.sinceMs, count: day.count + 1 };
+  result.events.push({ name: text ? 'voice_heard' : 'voice_unheard', atMs: now, meta: { ...(file?.durationBoundSec != null ? { seconds: Math.round(file.durationBoundSec) } : {}) } });
+  // Kept only for a person who takes the chat.
+  if (text && file && !result.handoff && result.state.owner !== 'human') result.purgeFileIds.push(file.fileId);
+  return result;
+}
+async function turn(state: FunnelState, input: FunnelInput, services: FunnelServices): Promise<StepResult> {
   const result: StepResult = {
     state: upgradeFunnelState(state), replies: [], events: [], consents: [], handoff: null, erase: false, purgeFileIds: [],
   };
@@ -206,7 +234,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (first && s.reads && s.readsToldAtMs == null && mayRead() && state.owner !== 'human' && !['stopped', 'erased', 'confirming_control'].includes(s.stage) && result.handoff?.reason !== 'distress') {
       const at = askOf(first.text)?.at ?? 0;
       first.text = underGreeting(first.text, copy.AI_NOTICE) ?? (at > 0 ? `${first.text.slice(0, at).trimEnd()}\n\n${copy.AI_NOTICE}\n\n${first.text.slice(at)}` : `${first.text}\n\n${copy.AI_NOTICE}`);
-      s.readsToldAtMs = now;
+      s.readsToldAtMs = now; s.hears = true;
     }
     result.asks = result.replies.map(r => r.kind === 'text' ? askOf(r.text) : null);
     return result;
@@ -1057,6 +1085,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return true;
   }
   async function grantProcessing(text: string): Promise<void> {
+    // Whisper can drop the «مش» of «مش موافق»: a yes is typed.
+    if (message?.spoken) { reply(guided.owns() ? stagePrompt() : consentAsk()); return; }
     // Whoever heard the yes, the message itself has the last word. The question goes out again and nothing is recorded.
     if (afterTheirNo(message?.text ?? text)) return;
     if (grammar.unsaysYes(message?.text ?? text) && !grammar.agreesButNotToSharing(message?.text ?? text)) { s.unknownCount = 0; reply(guided.active() ? privacyDetails() + '\n\n' + stagePrompt() : copy.CONSENT_DETAILS); return; }
@@ -1697,7 +1727,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused', reply: normalizeLoose(theirs(text)).slice(0, 40), inboundId: inboundId!, atMs: now });
       event('consent_refused'); go('refused'); purgePending();
     },
-    transcribeVoice: m => transcribeVoice(m), textPart: text => textPart(text, 'text'), closedJob: () => read?.closed ?? null, turnedDown: () => read?.avoid ?? null, readAs: () => read?.act ?? null,
+    transcribeVoice: m => transcribeVoice(m), spoken: () => !!message?.spoken, textPart: text => textPart(text, 'text'), closedJob: () => read?.closed ?? null, turnedDown: () => read?.avoid ?? null, readAs: () => read?.act ?? null,
   });
   if (input.kind === 'human_took_over') {
     if (s.owner === 'human' || s.stage === 'stopped') return finish();
@@ -2815,7 +2845,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'new': {
       event('started');
       if (await routeEntry(m, false)) break;
-      if (m.kind === 'voice') reply(copy.WRITE_PLEASE + '\n' + copy.ROUTING_QUESTION);
+      if (m.kind === 'voice') reply((m.unheard ?? copy.WRITE_PLEASE) + '\n' + copy.ROUTING_QUESTION);
       else {
         if (m.kind === 'pdf' || m.kind === 'image') {
           const part = acceptFile(m); if (!part) break; queueFile(part);
@@ -2832,7 +2862,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else if (m.kind === 'pdf' || m.kind === 'image') {
         const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.ROUTING_REASK);
-      } else await unknown(m.kind === 'voice' ? copy.WRITE_PLEASE : copy.ROUTING_REASK);
+      } else await unknown(m.kind === 'voice' ? m.unheard ?? copy.WRITE_PLEASE : copy.ROUTING_REASK);
       break;
     }
     case 'job_search': {
@@ -2848,6 +2878,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         queueFile(part);
         if (s.jobSearch?.offeredFor && captionAgrees(m.text)) await grantProcessing(m.text); else toConsent();
       } else if (m.kind === 'text') await jobSearch(m.text);
+      else if (m.kind === 'voice' && m.unheard) { s.unknownCount = 0; reply(m.unheard + '\n\n' + (s.jobSearch?.offeredFor ? consentAsk() : stagePrompt())); }
       else if (m.kind === 'voice' && !s.synthetic) {
         s.unknownCount = 0; if (!s.jobSearch?.offeredFor) go('consent');
         event('consent_asked'); reply(copy.VOICE_NEEDS_CONSENT + '\n\n' + copy.CONSENT_NOTICE);
@@ -2870,7 +2901,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else if (m.kind === 'pdf' || m.kind === 'image') {
         const part = acceptFile(m); if (!part) break; queueFile(part);
         if (captionAgrees(m.text)) await grantProcessing(m.text); else reply(copy.CONSENT_FILE_WAITING);
-      } else if (m.kind === 'voice') reply(copy.VOICE_NEEDS_CONSENT);
+      } else if (m.kind === 'voice') reply(m.unheard ? m.unheard + '\n\n' + copy.CONSENT_REASK : copy.VOICE_NEEDS_CONSENT);
       // Describing the experience here is not a misunderstanding: keep it and repeat the question.
       else if (m.kind === 'text' && (!grammar.looksLikeJobPost(m.text) || /^\s*موافق/u.test(m.text)) && (describesWork(m.text) || anyWork(m.text) || starter(m.text))) { keepDraft(m.text); s.unknownCount = 0; reply(copy.DETAIL_NOTED + '\n' + copy.CONSENT_REASK); }
       else if (m.kind === 'text' && grammar.waits(m.text)) reply(copy.CONSENT_REASK);
