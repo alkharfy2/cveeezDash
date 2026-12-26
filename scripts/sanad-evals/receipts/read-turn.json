@@ -1,0 +1,25 @@
+{
+  "task": "sanad.read-turn",
+  "runs": {
+    "anthropic": {
+      "promptHash": "de5c427ab2ec11a25513c29a",
+      "version": "read-turn-v1",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "at": "2026-12-26T01:46:21.105Z",
+      "passed": true,
+      "total": 110,
+      "ok": 107,
+      "wrong": [
+        "jobs-pay"
+      ],
+      "dropped": [],
+      "off": [
+        "age-question",
+        "jobs-later"
+      ],
+      "costUsd": 0.020557
+    }
+  }
+}

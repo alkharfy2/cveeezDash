@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
-import { withLlmBudget } from '../sanad/llm/budgeted';
+import { llmBillsBooked, withLlmBudget } from '../sanad/llm/budgeted';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { sanadLog } from '../sanad/redact';
@@ -99,6 +99,16 @@ async function main() {
     assert.ok(await provider.structured(req));
     const ledgers = [...docs.keys()].filter(p => p.startsWith('sanad_budget/llm_') && p.split('/').length === 2);
     assert.equal(ledgers.length, 1); assert(ledgers[0].includes(periodKey(fallbackMs, anchor)), ledgers[0]);
+  }
+  // 4) #176: a customer waits for the answer and not for its bill; the bill is booked all the same, also after a failure on the way.
+  {
+    const { db, docs, control } = stagedDb();
+    control.failSettleTransactions = 1;
+    const provider = withLlmBudget(fakeProvider({ a: 1 }, { id: 'anthropic', model: 'claude-haiku-5-5' }), { db, pool: 'paid', nowMs });
+    assert.ok(await provider.structured({ ...req, settleLater: true }));
+    assert.equal(reservationOf(docs)?.state, 'reserved', 'the answer came first');
+    await llmBillsBooked();
+    assert.equal(reservationOf(docs)?.state, 'settled'); assert.equal(ledgerOf(docs)!.reserved, 0); assert.ok((ledgerOf(docs)!.spent as number) > 0);
   }
   sanadLog.info('test', 'budget settle: retry recovers transient failures; persistent failures alert Ops (B8)');
 }

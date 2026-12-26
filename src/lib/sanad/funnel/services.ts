@@ -13,6 +13,8 @@ import * as claims from './preview-claim';
 import * as forwards from './forwards';
 import { buildFreePreview, jobRoute, shownJobs, suggestJobs, type PreviewDeps } from './preview';
 import { writeDuties } from './duties';
+import { readChatConfig } from './chat-config';
+import { readMessage } from './reader';
 import { answerCustomer } from './sales-answer';
 import { matchPayment, readReceipt, unclaimedPayments } from '../plans/receipt';
 import { activePlans } from '../plans/presentation';
@@ -172,14 +174,21 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     async writeDuties(job, { pool }) {
       return writeDuties({ providers: providersFor(pool, await freeLimits(pool)), env }, job);
     },
-    async answerQuestion({ question, step, customer, vacancyIds, track, returning, history }, { pool, dataClass }) {
+    async readTurn(input, { pool, dataClass }) {
+      // Asked every time: the switch stops the reading for those who started with it as well.
+      if (!(await readChatConfig(db)).reads) return null;
+      return readMessage({ providers: providersFor(pool, await freeLimits(pool)), env }, input, { dataClass });
+    },
+    async answerQuestion({ question, step, customer, vacancyIds, track, returning, history, early }, { pool, dataClass }) {
       const [config, jobs] = await Promise.all([readPlans(), shownJobs(db, convId, vacancyIds)]);
       const offer = returning ? null : offerTerms(config, track), renewal = /تجديد|عميل سابق/u;
       const listed = (priceTextAr(config, track, returning) ?? '').split('\n').map(line => line.replace(/^• /u, '').trim()).filter(Boolean);
       // A first customer never hears the returning price from the model, and a returning one hears only that.
       const prices = offer ? copy.offerFactsAr(offer) : listed.filter(line => !line.includes('جنيه') || renewal.test(line) === (returning && listed.some(l => renewal.test(l))));
-      return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env },
-        { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass, splitKey: convId });
+      const providers = providersFor(pool, await freeLimits(pool));
+      // Before the consent only the provider that reads the messages: one place their words go to, and the cheap one.
+      return answerCustomer({ providers: early ? providers.filter(p => p.id === 'anthropic' || p.testOnly) : providers, env },
+        { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass, splitKey: convId, ...(early ? { timeoutMs: 15_000 } : {}) });
     },
     async buildPreview(profile, { pool, remoteOnly, avoid }) {
       try {

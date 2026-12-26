@@ -26,7 +26,7 @@ const SEARCH_NOW = '\nأدوّرلك دلوقتي؟ ابعت 1.';
 const FILE_CHOICES = copy.CONSENT_FILE_WAITING.slice(copy.CONSENT_FILE_WAITING.indexOf('\n'));
 /** The question as the last thing in the text. The longest wins, so a list is not read as its last line. */
 const ENDINGS: readonly (readonly [topic: string, text: string, weight: 1 | 2])[] = ([
-  ['start', copy.ROUTING_QUESTION, 2], ['start', copy.ROUTING_REASK, 1],
+  ['start', copy.ROUTING_QUESTION, 2], ['start', copy.ROUTING_ASK, 2], ['start', copy.ROUTING_REASK, 1],
   ['search', copy.ASK_JOB_SEARCH, 1], ['search', copy.JOB_SEARCH_HELP, 2],
   ['place', copy.ASK_JOB_PLACE, 1], ['place', copy.ASK_JOB_PLACE_HELP, 1],
   ['field', copy.ASK_JOB_FIELD, 1], ['field', copy.ASK_JOB_FIELD_LIST, 1], ['kind', copy.ASK_ENGINEERING, 1],

@@ -28,6 +28,8 @@ import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
 import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 import type { ChatStyle, FoundJob, GuidedState, JobGuide, PastJob } from './guided-state';
+import type { CustomerFile } from './customer-file';
+import type { Reading, ReaderInput } from './reader';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
@@ -75,7 +77,9 @@ export const FUNNEL_LIMITS = {
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
   /** Free-form questions the model answers for one unpaid customer in 24 h; after that the fixed menu answers (cost, loops). */
-  maxAiAnswersPerDay: 8,
+  maxAiAnswersPerDay: 12,
+  /** Messages of one customer the reader reads in 24 h; then the rules alone (two bots talking to each other). */
+  maxReadingsPerDay: 40,
   /** Of a post's own text, for an answer about a job they were shown. */
   postDetailChars: 500,
   /** The free search has three different ways to ask before a person is paged (campaign 2026-12-22: 33 handoffs here). */
@@ -452,6 +456,14 @@ export interface FunnelState {
   style?: ChatStyle;
   /** Where a guided conversation stands. */
   guided?: GuidedState | null;
+  /** #176: a model reads what they write from the first message, and the first message says so. Chosen when the chat starts, like `style`; without it only after the consent. */
+  reads?: true;
+  /** When that line went out. */
+  readsToldAtMs?: number;
+  /** They refused the analysis or the AI: no model reads or answers them until they agree. */
+  noReading?: true;
+  /** What was said and what is worth remembering about them. */
+  file?: CustomerFile | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────
@@ -499,7 +511,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
   'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered', 'sharing_refused',
-  'job_chosen', 'guided_method', 'guided_answer', 'guided_ready', 'guided_nudged',
+  'message_read', 'job_chosen', 'guided_method', 'guided_answer', 'guided_ready', 'guided_nudged',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -618,8 +630,12 @@ export interface FunnelServices {
   /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
   answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null; history: SalesQuestion['history'];
     /** Subscribed before: the returning price, and no trial week. */
-    returning: boolean },
+    returning: boolean;
+    /** Before the consent only the model that reads the messages may answer, and only while the reading is on. */
+    early?: true },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
+  /** #176: what their message means. Null: nobody read it (switched off, over budget, slow), so the rules do. */
+  readTurn?(input: ReaderInput, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<Reading | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
   suggestJobs?(query: JobSearch, who?: SanadMatchProfile | null, guide?: JobGuide): Promise<JobSuggestion[]>;
   /** The phone they write from, or null when WhatsApp hides it. */

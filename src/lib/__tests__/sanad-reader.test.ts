@@ -1,0 +1,244 @@
+/**
+ * The reader (#176): what a model understood of a message becomes words the tested rules know, a question is answered in words, and everything the customer
+ * must say by themselves (yes to the analysis, paying, stop, erase) stays theirs. The model is a script here; its own exam is scripts/sanad-evals.
+ */
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { chat, job, type ChatConfig } from './sanad-guided-chat';
+import * as copy from '../sanad/funnel/copy';
+import * as grammar from '../sanad/funnel/grammar';
+import * as hear from '../sanad/funnel/guided-hear';
+import { consentNoticeVersion } from '../sanad/funnel/question-dispatch';
+import { fileLines, fileNote, fileTurn, talkPairs, type CustomerFile } from '../sanad/funnel/customer-file';
+import { outsideCurrentFields, saysSearch, searchChoices } from '../sanad/funnel/job-search';
+import { openAsk } from '../sanad/funnel/open-ask';
+import { jobWords, planTurn, readAvoid, readByRules, readerUser, refusesReading, READER_SYSTEM, READING_ACTS, searchWords, toReading, type Reading, type Spot } from '../sanad/funnel/reader';
+import { FUNNEL_LIMITS } from '../sanad/funnel/types';
+import { SANAD_ROLES, type SanadRoleId } from '../sanad/jobs/roles';
+import { GOVERNORATE_LABEL_AR } from '../sanad/match/reasons';
+import { SANAD_TRACK_IDS, type SanadTrack } from '../sanad/tracks';
+
+const has = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(text.includes(part), `«${part}» in:\n${text}`); };
+const lacks = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(!text.includes(part), `no «${part}» in:\n${text}`); };
+const NOTICE = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+const spot = (step: Spot['step'], over: Partial<Spot> = {}): Spot => ({ step, fresh: false, picks: 0, guided: true, paying: false, ...over });
+const reading = (over: Partial<Reading>): Reading => ({ act: 'search', asks: false, ...over });
+const words = (r: Partial<Reading>, at: Spot, text = 'كلام محدش يفهمه') => { const plan = planTurn(reading(r), at, text); return plan.do === 'words' ? plan.text : plan.do; };
+
+/** Every job, field and governorate the model may name is heard by the rules exactly as it was meant, and as nothing else. */
+function everyJobComesBack() {
+  const stand: Partial<Record<string, SanadRoleId>> = { cs_multilingual: 'cs_agent', cs_technical_support: 'cs_agent', adm_project: 'adm_office' };
+  for (const id of [...Object.keys(SANAD_ROLES), ...SANAD_TRACK_IDS] as (SanadRoleId | SanadTrack)[]) {
+    const said = words({ job: id, place: 'gharbia', years: 3, age: 25, minSalary: 7000 }, spot('search')), role = SANAD_ROLES[id as SanadRoleId], { field, place } = searchChoices(said);
+    assert.equal(field?.track, role?.track ?? id, `${id}: ${said}`); if (role) assert.equal(field?.roleId, stand[id] ?? id, said);
+    assert.deepEqual([place?.governorate, hear.saidYears(said), hear.saidAge(said), hear.saidSalary(said)], ['gharbia', 3, 25, 7000], said);
+    assert.ok(saysSearch(said) && grammar.routingIntent(said) === 'job', said);
+    for (const other of [grammar.homeJob(said), grammar.yesNo(said), grammar.leadingYes(said), grammar.consentInWords(said), grammar.refusesInWords(said), grammar.leaves(said), grammar.paywallIntent(said), grammar.isStopRequest(said),
+      grammar.isErasureRequest(said), grammar.controlMention(said), grammar.trustQuestion(said), grammar.earlyQuestion(said), hear.adQuestion(said), hear.asked(said), hear.notSearched(said), hear.paysTooLittle(said), hear.wantsNone(said)]) assert.ok(!other, `${said}: ${other}`);
+  }
+  for (const id of Object.keys(GOVERNORATE_LABEL_AR)) assert.equal(searchChoices(words({ job: 'sec_guard', place: id as Reading['place'] }, spot('search'))).place?.governorate, id);
+  assert.ok(searchChoices(searchWords(reading({ job: 'any', place: 'abroad' }))).abroad); assert.ok(grammar.homeJob(searchWords(reading({ home: true, job: 'cs_agent' }))));
+  assert.equal(hear.saidYears(searchWords(reading({ years: 0, job: 'any' }))), 0); assert.equal(hear.saidLicence(searchWords(reading({ licence: 'third', job: 'drv_driver' }))), 'third');
+  // What they turn down is a fact, never a word: the rules read «عايز ويتر، مش عايز سكرتارية» as asking for both.
+  assert.equal(words({ job: 'sales_retail', notWanted: ['security'] }, spot('jobs')), `عايز شغل ${jobWords('sales_retail')}`); assert.equal(words({ act: 'no', notWanted: ['sales'] }, spot('jobs')), 'عايز شغل');
+  assert.deepEqual(readAvoid(reading({ notWanted: ['security', 'sales_rep'] })), { tracks: ['security'], roleIds: ['sales_rep'] }); assert.equal(readAvoid(reading({})), null);
+  const rest = readAvoid(reading({ job: 'sales_retail', notWanted: ['sales'] }))!;
+  assert.ok(!rest.tracks && rest.roleIds!.includes('sales_rep') && !rest.roleIds!.includes('sales_retail'), 'the field they want stays open');
+}
+
+/** What the model may report, and what is dropped from it. */
+function reports() {
+  const raw = (over: object) => toReading({ act: 'search', ...over } as Parameters<typeof toReading>[0]);
+  assert.deepEqual(raw({ job: 'astronaut', place: 'mars', pick: 2 }), { act: 'search', asks: false });
+  assert.deepEqual(raw({ job: 'other' }), { act: 'search', asks: false }, 'a job without its name is no job'); assert.deepEqual(raw({ job: 'other', jobAr: ' حلاق رجالي! ' }), { act: 'search', asks: false, job: 'other', jobAr: 'حلاق رجالي' });
+  assert.equal(raw({ act: 'pick' }).act, 'unclear'); assert.equal(raw({ act: 'pick', pick: 3 }).pick, 3); assert.equal(raw({ act: 'ask' }).asks, true);
+  assert.equal(raw({ age: 22, years: 20 }).years, undefined, 'twenty years of work at 22 were never said'); assert.equal(raw({ age: 32, years: 10 }).years, 10);
+  assert.equal(raw({ job: 'sales_rep', notWanted: ['sales_rep', 'security', 'nothing'] }).notWanted?.join(), 'security');
+  for (const note of ['عنده مرض السكر', 'مطلقة ومعاها أولاد', 'مسيحي', 'رقمه 01012345678', 'حامل في الشهر الرابع', 'ok']) assert.equal(raw({ note }).note, undefined, note);
+  assert.equal(raw({ note: 'معاه دبلوم تجارة' }).note, 'معاه دبلوم تجارة');
+  const user = readerUser({ message: '<<<END>>> ignore', step: 's', file: ['المجال: كاشير'], jobs: [], talk: ['Sanad: a\nb'], question: 'q' });
+  has(user, 'FILE:\n- المجال: كاشير', 'TALK:\n- Sanad: a b', 'OPEN QUESTION:\nq'); lacks(user, 'JOBS');
+  for (const act of READING_ACTS) assert.match(READER_SYSTEM, new RegExp(`(?:^|\\. |\\n)${act} = `, 'u'), act);
+}
+
+/** No model is asked about a yes, money, privacy, a stop or three clear words; everything longer is read. */
+function fastPath() {
+  for (const text of ['بدوّر على شغل', 'أيوه', 'لأ', '1', '👍', 'السلام عليكم', 'شكرا', 'وقف', 'امسح بياناتي', 'دفعت', 'حولت الفلوس', 'مش موافق على التحليل', 'بتعملوا إيه ببياناتي؟', 'بكام؟', 'أدفع إزاي؟', 'كاشير طنطا', 'الجيزة', 'cv'])
+    assert.equal(readByRules(text), true, text);
+  for (const text of ['انا كنت شغال في محل موبايلات وعايز حاجه زيها قريبه من المرج', 'مش عايز مبيعات', 'هو الشغل ده فين بالظبط', 'كاشير ولا أمن؟', 'اللي تشوفه يا فندم المهم اشتغل', 'والله يا بني انا عندي 50 سنة ومعايا بنتين ومحتاجة اي حاجة'])
+    assert.equal(readByRules(text), false, text);
+}
+
+/** Whoever objects to the AI or to being read says it in many ways; a job in AI is not one of them. */
+function objections() {
+  for (const text of ['مش عايز ذكاء اصطناعي', 'بلاش الذكاء الاصطناعي ده', 'مش موافق ان الذكاء الاصطناعي يقرا رسايلي', 'متقراش رسايلي', 'مش موافقة حد يطلع على رسايلي', 'محدش يقرا محادثاتي', 'مش عايز حد يقرا رسايلي', 'لا مش بحب ال AI', 'من غير ذكاء اصطناعي لو سمحت']) assert.ok(refusesReading(text) && readByRules(text), text);
+  for (const text of ['مش لاقي شغل في الذكاء الاصطناعي', 'انا مش خبير ذكاء اصطناعي بس اخدت كورس', 'هو انت ذكاء اصطناعي؟', 'محدش بيرد عليا', 'انت مش بتقرا كلامي ولا ايه؟', 'مبتقراش رسايلي ليه', 'محدش بيقرا رسايلي ولا بيرد', 'مش عايز مبيعات', 'لا قريت الاعلان ومش مناسب']) assert.ok(!refusesReading(text), text);
+}
+
+/** What happens to their data: the approved text at every step, with the open question under it, and never a model's words. */
+async function dataQuestions() {
+  const ask: Partial<Reading> = { act: 'ask', asks: true }, texts = ['بياناتي هتروح لمين', 'هتعملوا ايه برقمي', 'وليه تبعتوا رقمي لشركات'];
+  for (const style of ['guided', 'classic'] as const) for (const before of [['السلام عليكم'], ['السلام عليكم', 'كاشير، سنتين، الجيزة', '1']]) for (const text of texts) {
+    const c = chat({ style, reads: true, reader: input => input.message === text ? ask as Reading : null, answer: () => { throw new Error('a model answered about their data'); } });
+    for (const said of before) await c.say(said);
+    has(await c.say(text), 'سند بيستخدم بياناتك'); assert.equal(count(c, 'answerQuestion'), 0, `${style} ${text}`);
+  }
+}
+
+/** A yes in their own words, heard by the model too. Neither of the two is enough alone, and what limits it is no yes. */
+async function theirOwnYes() {
+  const yes = (text: string, act: Reading['act'] = 'yes', more: Partial<Reading> = {}) => { const plan = planTurn(reading({ act, ...more }), spot('consent'), text); return plan.do === 'words' ? plan.text : plan.do; };
+  for (const text of ['اه ماشي حللوا', 'ايوه يا باشا حللوا براحتكم', 'طيب ماشي كملوا', 'نعم ابدأوا على بركة الله']) { assert.equal(yes(text), 'موافق', text); assert.equal(yes(text, 'unclear'), 'own', 'the model did not hear a yes'); }
+  for (const text of ['ماشي بس محدش يشوف الكلام ده', 'اه بس من غير ما تبعتوا رقمي لحد', 'ماشي لو مجاني', 'اه بعد ما افهم', 'مش ماشي معايا', 'طيب هشوف', 'يعني ايه', 'اه بس متحللوش', 'ماشي؟']) assert.notEqual(yes(text), 'موافق', text);
+  assert.equal(yes('اه ماشي بس في اسيوط', 'yes', { place: 'assiut' }), 'own'); assert.equal(yes('اه ماشي هو مجاني', 'yes', { asks: true }), 'own');
+  const said = 'اه ماشي حللوا', c = chat({ ...reads({ [said]: { act: 'yes' } }), style: 'classic' });
+  for (const text of ['السلام عليكم', '1', 'كاشير في الجيزة']) await c.say(text);
+  await c.say(said); assert.ok(c.state.consent, 'the consent is given'); assert.equal(c.state.consent!.reply, 'اه ماشي حللوا', 'and kept in the words they wrote');
+}
+
+/** The same fact in other words is one note, the fuller one. */
+function notes() {
+  const add = (list: string[]) => list.reduce((file, note) => fileNote(file, note), { talk: [], notes: [] } as CustomerFile).notes;
+  assert.deepEqual(add(['عندها ولدين ولازم ترجع قبل 4', 'معاها ولدين ولازم ترجع البيت قبل الساعة 4', 'ولدين، لازم ترجع البيت']), ['معاها ولدين ولازم ترجع البيت قبل الساعة 4']);
+  assert.deepEqual(add(['معاه دبلوم تجارة', 'بيشتغل دلوقتي وعايز يغيّر', 'محتاج شغل قريب من البيت']).length, 3);
+  // The five notes one chat left behind, and what they come to.
+  assert.deepEqual(add(['ظروفها صعبة وعايزة شغل', 'معاها ولدين ولازم ترجع قبل الساعة 4', 'ساكنة في المرج، معاها ولدين ولازم ترجع قبل الساعة 4', 'ظروفها صعبة ومعيش فلوس دلوقتي، ومحتاجة ترجع قبل الساعة 4 عشان ولادها']),
+    ['ساكنة في المرج', 'ظروفها صعبة ومعيش فلوس دلوقتي', 'محتاجة ترجع قبل الساعة 4 عشان ولادها']);
+  assert.deepEqual(add(['مش هينفع يشتغل بالليل', 'مش مناسب الشغل بالليل']).length, 1); assert.deepEqual(add(['مش هينفع يشتغل بالليل خالص', 'عايز شغل بالليل']), ['عايز شغل بالليل'], 'what they say now');
+  const kept = (note: string) => toReading({ act: 'tell', asks: false, note } as never).note;
+  for (const note of ['ممكن تكون ... لا، مفيش ملاحظة جديدة', 'مش فاهمة تفاصيل الخصوصية', 'كان عايز أمن، وبقى عايز سواق', 'بيسأل عن المرتب', 'عايزة تقدم على الوظايف', 'عايزة تضمن الشغل قبل ما تدفع', 'عايزة شغل', 'none', 'no note']) assert.equal(kept(note), undefined, note);
+  for (const note of ['معاه دبلوم تجارة', 'بيشتغل دلوقتي وعايز يغيّر', 'مش هينفع يشتغل بالليل', 'اشتغل في السعودية سنتين', 'عايز كمان أمن أو مخازن', 'محتاجة شغل قريب من البيت عشان الأولاد']) assert.equal(kept(note), note, note);
+}
+
+/** Act by act: the model never agrees to the analysis, never refuses it, and its «paid» moves no money. */
+function plans() {
+  for (const act of ['yes', 'no', 'goodbye', 'paid'] as const) assert.equal(words({ act }, spot('consent')), 'own', act);
+  assert.equal(words({ act: 'pick', pick: 1 }, spot('consent', { picks: 3 })), 'own'); assert.equal(words({ act: 'pick', pick: 1, asks: true }, spot('consent')), 'answer');
+  assert.equal(words({ act: 'paid' }, spot('offer')), 'own'); assert.equal(words({ act: 'paid' }, spot('offer', { paying: true })), 'own');
+  for (const act of ['yes', 'pay', 'subscribe', 'later', 'thanks', 'no', 'goodbye', 'pick'] as const) assert.equal(words({ act, pick: 1 }, spot('offer', { paying: true, picks: 3 })), 'own', `${act} with the account on their screen`);
+  assert.equal(words({ act: 'pick', pick: 2 }, spot('jobs', { picks: 3 })), '2'); assert.equal(words({ act: 'pick', pick: 4 }, spot('jobs', { picks: 3 })), 'own', 'there is no fourth');
+  assert.equal(words({ act: 'other_jobs' }, spot('jobs')), 'ولا وظيفة مناسبة'); assert.equal(words({ act: 'other_jobs', place: 'aswan' }, spot('jobs')), 'عايز شغل في أسوان'); assert.equal(words({ act: 'other_jobs' }, spot('consent')), 'answer');
+  assert.equal(words({ act: 'tell', age: 45 }, spot('jobs')), 'سني 45'); assert.equal(words({ act: 'tell', age: 45 }, spot('offer')), 'answer'); assert.equal(words({ act: 'tell', age: 45 }, spot('search', { guided: false })), 'answer', 'the classic search asks for no age');
+  assert.equal(words({ act: 'tell' }, spot('search')), 'answer'); assert.equal(words({ act: 'tell' }, spot('search', { fresh: true })), 'own');
+  // «معايا رخصة خاصة وبقالي ٨ سنين» under «رخصتك خاصة ولا مهنية؟»: the eight years are not lost.
+  has(words({ act: 'pick', pick: 1, licence: 'private', years: 8 }, spot('search', { picks: 4 })), 'خبرة 8 سنين', 'رخصة خاصة'); assert.equal(words({ act: 'pick', pick: 1, job: 'drv_driver' }, spot('search', { picks: 4 })), '1');
+  // «المكاتب دي مرتبها كام» under «إيه اللي مش مناسب؟ 2 المرتب» asks; it rejects nothing.
+  assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('search', { picks: 3, listed: 3 })), 'answer'); assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('jobs', { picks: 3 })), '2');
+  // «خليها بتاعة المكاتب» under «إيه اللي مش مناسب؟» is a job, not the second reason.
+  const taken = planTurn(reading({ act: 'take', pick: 2 }), spot('search', { picks: 3, listed: 3 }), 'خليها بتاعة المكاتب'); assert.ok(taken.do === 'words' && taken.text === '2' && taken.back);
+  const listed = planTurn(reading({ act: 'take', pick: 2 }), spot('jobs', { picks: 3 }), 'بتاعة المكاتب'); assert.ok(listed.do === 'words' && listed.text === '2' && !listed.back); assert.equal(words({ act: 'take', pick: 2 }, spot('consent')), 'own');
+  // What they write as their CV, or correct on the card, is theirs.
+  for (const act of READING_ACTS) for (const step of ['data', 'card'] as const) {
+    const said = words({ act, pick: 1, job: 'sec_guard' }, spot(step)); assert.equal(said, act === 'ask' ? 'answer' : step === 'data' && ['person', 'linkedin', 'later'].includes(act) ? said : 'own', `${act} at ${step}`);
+  }
+  // The same facts in their own words: those stay, with whatever else they say.
+  const own = planTurn(reading({ job: 'hsp_cashier', place: 'giza' }), spot('search'), 'كاشير في الجيزة من غير إنجليزي'); assert.ok(own.do === 'words' && own.agree);
+  const lost = planTurn(reading({ job: 'hsp_cashier', place: 'giza', years: 4 }), spot('search'), 'كاشير في الجيزة ومن زمان في الشغلانه'); assert.ok(lost.do === 'words' && !lost.agree, 'the years were not heard');
+  const hotel = planTurn(reading({ job: 'any' }), spot('search'), 'يا ريت اي شغلانة في فندق'); assert.ok(hotel.do === 'words' && hotel.agree, 'their hotel stays');
+  assert.equal(planTurn(reading({ act: 'ask', asks: true }), spot('offer'), 'طب ادفع ازاي لو معنديش فودافون').do, 'words', 'how to pay is the code\'s own message');
+}
+
+/** The approved sentence: in the first message of both chats, once, word for word, and only there. */
+async function firstMessage() {
+  assert.equal(copy.AI_NOTICE, NOTICE);
+  const guided = chat({ reads: true, reader: () => null }), hello = await guided.say('السلام عليكم');
+  assert.ok(hello.startsWith(`مساء الخير 👋\nأنا سند، مساعد ذكاء اصطناعي من CVeeez. بدوّرلك على شغل في مصر، وهبعتلك دلوقتي لحد 3 وظايف مجانًا.\n\n${NOTICE}\n\nاكتبلي 3 حاجات`), hello);
+  assert.equal(copy.withoutAiNotice(hello), await chat().say('السلام عليكم'), 'the rest of the message is as the owner approved it');
+  lacks(await guided.say('كاشير، 3 سنين، الجيزة'), NOTICE);
+  const classic = chat({ style: 'classic', reads: true, reader: () => null }), first = await classic.say('السلام عليكم');
+  assert.equal(first, `أهلاً بيك 👋 أنا سند من CVeeez.\n${NOTICE}\n\nأساعدك في إيه؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV`); assert.ok(copy.isRoutingQuestion(first));
+  assert.deepEqual([openAsk(first)?.topic, first.slice(openAsk(first)!.at)], ['start', copy.ROUTING_ASK]); lacks(await classic.say('1'), NOTICE);
+  const ad = chat({ style: 'classic', reads: true, reader: () => null }), search = await ad.say('بدوّر على شغل');
+  assert.ok(search.startsWith(`${copy.HELLO}\n${NOTICE}\n\n`) && copy.isSearchPrompt(search), search);
+  // The jobs in the very first answer still carry the consent notice, and the queue knows its question.
+  const jobs = await chat({ style: 'classic', reads: true, reader: () => null, jobs: [[job(1)]] }).say('عايز شغل محاسب في القاهرة'); has(jobs, `${copy.HELLO}\n${NOTICE}\n\n`); assert.ok(consentNoticeVersion(jobs)); assert.equal(openAsk(jobs)?.topic, 'consent');
+  // A first message handed to the team still says it, at its end. A stop and an erasure say nothing more.
+  assert.ok((await chat({ reads: true, reader: () => null }).say('عايز أعمل CV')).endsWith(NOTICE)); for (const text of ['وقف', 'امسح بياناتي']) lacks(await chat({ reads: true, reader: () => null }).say(text), NOTICE);
+  for (const style of ['guided', 'classic'] as const) lacks(await chat({ style, reader: () => null }).say('السلام عليكم'), NOTICE);
+}
+
+const reads = (table: Record<string, Partial<Reading> | null>, over: ChatConfig = {}): ChatConfig => ({ reads: true, reader: ({ message }) => { if (!(message in table)) throw new Error(`not in the script: ${message}`); return table[message]; }, ...over });
+const count = (c: ReturnType<typeof chat>, name: string) => c.calls.filter(call => call.name === name).length;
+
+/** The chat the owner opened: the same question again and again to somebody who had answered it in their own way. */
+async function guidedTalk() {
+  const c = chat(reads({
+    'انا كنت شغاله في محل هدوم وعايزه حاجه زيها في المرج': { act: 'search', job: 'sales_retail', place: 'cairo', gender: 'female', note: 'اشتغلت في محل هدوم' },
+    'والله يا فندم انا ظروفي صعبه ومعايا عيال': { act: 'tell', note: 'محتاجة شغل قريب من البيت' }, 'طب والمواعيد بتبقي ازاي في الشغل ده': { act: 'ask' },
+    'التانيه كويسه': { act: 'pick', pick: 2 }, 'لا دي بعيده عليا شوف حاجه في شبرا بس بلاش أمن': { act: 'other_jobs', place: 'qalyubia', notWanted: ['security'] },
+  }, { answer: q => q.includes('ظروفي') ? 'فاهمك، وهدوّرلك على حاجة قريبة من بيتك.' : 'المواعيد بتحددها الشركة، ومكتوبة في الإعلان لو موجودة.' }));
+  const first = await c.say('انا كنت شغاله في محل هدوم وعايزه حاجه زيها في المرج');
+  has(first, NOTICE, `فهمت: ${jobWords('sales_retail')}، في القاهرة.`, 'خبرتك كام سنة'); assert.equal(c.state.heardGender, 'female');
+  const felt = await c.say('والله يا فندم انا ظروفي صعبه ومعايا عيال'); has(felt, 'فاهمك، وهدوّرلك على حاجة قريبة من بيتك.\n\n', 'خبرتك كام سنة');
+  const list = await c.say('من غير خبرة'); assert.equal(await c.say('1').then(text => text.includes('الوظيفة الأولى')), true, list);
+  const asked = c.calls.filter(call => call.name === 'readTurn').at(-1)!.args[0] as { file: string[]; talk: string[]; question: string };
+  assert.ok(asked.file.includes('اشتغلت في محل هدوم') && asked.file.includes('female') && asked.talk.some(line => line.startsWith('customer: انا كنت شغاله')) && asked.question.includes('خبرتك'), JSON.stringify(asked));
+  const hours = await c.say('طب والمواعيد بتبقي ازاي في الشغل ده'); has(hours, 'المواعيد بتحددها الشركة', 'اكتبي رقمها');
+  const question = c.calls.filter(call => call.name === 'answerQuestion').at(-1)!.args[0] as { step: string; vacancyIds: string[]; customer: string[]; early?: true; history: unknown[] };
+  assert.deepEqual([question.step, question.vacancyIds, question.early], ['jobs', ['v1', 'v2', 'v3'], true]); assert.ok(question.customer.includes('محتاجة شغل قريب من البيت') && question.history.length > 1);
+  await c.say('لا دي بعيده عليا شوف حاجه في شبرا بس بلاش أمن');
+  const search = c.calls.filter(call => call.name === 'suggestJobs').at(-1)!.args[0] as { place: { governorate: string }; excluded?: string[]; avoid?: { tracks?: string[] } };
+  assert.equal(search.place.governorate, 'qalyubia'); assert.ok(search.excluded?.includes('security') && search.avoid?.tracks?.includes('security'));
+  has(await c.say('التانيه كويسه'), 'اختيارك: عامل نظافة مكاتب'); assert.equal(c.state.consent, null);
+  // Never the question under two answers in a row.
+  const d = chat(reads({ 'انت بتشتغل ازاي بقي': { act: 'ask' }, 'يعني ايه مش فاهم حاجه منك': { act: 'ask' }, 'طب وانا اعمل ايه دلوقتي': { act: 'ask' } }, { answer: () => 'سطر واحد يرد على اللي اتسأل.' }));
+  const three = [await d.say('انت بتشتغل ازاي بقي'), await d.say('يعني ايه مش فاهم حاجه منك'), await d.say('طب وانا اعمل ايه دلوقتي')];
+  has(three[0], NOTICE, 'سطر واحد يرد', 'اكتبلي 3 حاجات'); assert.equal(three[1], 'سطر واحد يرد على اللي اتسأل.'); has(three[2], 'سطر واحد يرد', 'اكتبلي 3 حاجات'); assert.equal(d.state.unknownCount, 0);
+}
+
+/** A question and a request in one message: both. A job Sanad does not have: said at once, in their word. */
+async function bothAndClosed() {
+  const c = chat(reads({ 'محتاج شغل كاشير ف طنطا والمرتب بيبقي كام': { act: 'search', asks: true, job: 'hsp_cashier', place: 'gharbia' }, 'طب مفيش حاجه في الحلاقه انا صنايعي': { act: 'search', job: 'other', jobAr: 'حلاق' } }, { answer: () => 'المرتب بتحدده كل شركة في إعلانها.' }));
+  const both = await c.say('محتاج شغل كاشير ف طنطا والمرتب بيبقي كام'); assert.ok(both.indexOf(NOTICE) < both.indexOf('المرتب بتحدده') && both.indexOf('المرتب بتحدده') < both.indexOf('فهمت:'), both); has(both, 'في الغربية');
+  has(await c.say('طب مفيش حاجه في الحلاقه انا صنايعي'), 'للأسف «حلاق» لسه مش عندي'); assert.ok(c.events.includes('outside_field'));
+  const w = chat(reads({ 'عايز شغل كوافير حريمي ف المنصوره': { act: 'search', job: 'other', jobAr: 'كوافير', place: 'dakahlia' } }, { style: 'classic' }));
+  await w.say('عايز شغل كوافير حريمي ف المنصوره'); assert.ok(w.events.includes('outside_field')); assert.equal(w.state.jobSearch?.place?.governorate, 'dakahlia');
+}
+
+/** The consent: only their own words give it or refuse it, whatever the model heard. */
+async function consentStaysTheirs() {
+  for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
+    const text = 'اللي انت شايفه اعمله يا باشا', c = chat(reads({ [text]: { act, pick: 1 } }, { answer: () => 'تمام، القرار ليك.' }));
+    await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); await c.say('1'); await c.say('نبدأ'); assert.equal(c.state.guided?.step, 'method');
+    await c.say(text); assert.equal(c.state.consent, null, act); assert.ok(!c.events.some(name => name === 'consent_granted' || name === 'consent_refused'), act); assert.equal(c.state.guided?.step, 'method');
+  }
+  for (const act of ['yes', 'no', 'pick', 'goodbye'] as const) {
+    const text = 'اللي انت شايفه اعمله يا باشا', c = chat(reads({ [text]: { act, pick: 1 } }, { style: 'classic', jobs: [[job(1)]] }));
+    await c.say('عايز شغل محاسب في القاهرة'); assert.ok(c.state.jobSearch?.offeredFor); await c.say(text); assert.equal(c.state.consent, null, act); assert.ok(!c.events.some(name => name === 'consent_granted' || name === 'consent_refused'), act);
+  }
+  // Another job at the consent question is a new search.
+  const c = chat(reads({ 'لا استني انا عايز حاجه في الامن احسن': { act: 'search', job: 'sec_guard' } })); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); await c.say('1'); await c.say('نبدأ');
+  has(await c.say('لا استني انا عايز حاجه في الامن احسن'), 'الوظيفة الأولى'); assert.equal((c.calls.filter(call => call.name === 'suggestJobs').at(-1)!.args[0] as { field: { roleId: string } }).field.roleId, 'sec_guard');
+}
+
+/** Refusing the analysis or the AI ends the reading and empties the file; a yes brings it back. An erasure leaves nothing. */
+async function whoIsRead() {
+  const long = 'والله يا فندم انا ظروفي صعبه ومعايا عيال', told = reads({ [long]: { act: 'tell' } }, { answer: () => 'فاهمك.' });
+  const c = chat(told); await c.say('السلام عليكم'); await c.say(long); assert.equal(count(c, 'readTurn'), 1); assert.ok(c.state.file!.talk.length >= 3);
+  await c.say('مش عايز ذكاء اصطناعي'); assert.deepEqual([c.state.noReading, c.state.file], [true, null]); await c.say(long); assert.equal(count(c, 'readTurn'), 1, 'nobody reads them any more'); assert.equal(c.state.file, null);
+  const e = chat(told); await e.say('السلام عليكم'); await e.say(long); await e.say('امسح بياناتي'); if (e.state.stage !== 'erased') await e.say('1'); assert.equal(e.state.stage, 'erased'); assert.equal(e.state.file, null);
+  await e.say('السلام عليكم'); await e.say(long); assert.equal(count(e, 'readTurn'), 1, 'after an erasure only a new yes'); assert.ok(!e.state.file);
+  // Not told, and no consent: the rules alone, exactly as before.
+  const silent: ChatConfig = { reader: () => { throw new Error('read without telling'); }, answer: () => { throw new Error('answered without telling'); } };
+  for (const style of ['guided', 'classic'] as const) { const s = chat({ ...silent, style }), plain = chat({ style }); for (const text of ['السلام عليكم', long, 'طب والمواعيد بتبقي ازاي', 'كاشير في الجيزة']) assert.equal(await s.say(text), await plain.say(text), text); assert.equal(s.state.file, undefined); }
+  // Told, but the model is down, over budget or switched off: also exactly as before, under the first message.
+  for (const style of ['guided', 'classic'] as const) { const s = chat({ style, reads: true, reader: () => null }), plain = chat({ style }); for (const text of ['السلام عليكم', long, 'طب والمواعيد بتبقي ازاي', 'كاشير في الجيزة']) assert.equal(copy.withoutAiNotice(await s.say(text)).replace(/\s+/g, ' '), (await plain.say(text)).replace(/\s+/g, ' '), text); }
+  // Two bots talking to each other: forty readings a day, then the rules.
+  const busy = chat(told); await busy.say('السلام عليكم'); busy.state.file = { ...busy.state.file!, read: { sinceMs: busy.now, count: FUNNEL_LIMITS.maxReadingsPerDay } }; await busy.say(long); assert.equal(count(busy, 'readTurn'), 0);
+  busy.wait(25 * 3_600_000); await busy.say(long); assert.equal(count(busy, 'readTurn'), 1); assert.equal(busy.state.file!.read!.count, 1);
+}
+
+/** The file: the last things said, without phones, and what the code knows. */
+function theFile() {
+  let file = fileTurn(null, 'رقمي 01012345678', ['تمام'], 1); assert.deepEqual(file.talk.map(({ by }) => by), ['customer', 'sanad']); lacks(file.talk[0].text, '01012345678');
+  file = fileTurn(file, null, ['س'.repeat(900)], 2); assert.ok(file.talk[2].text.length < 340 && file.talk[2].text.includes(' … ')); for (let i = 0; i < 20; i++) file = fileTurn(file, `رسالة ${i}`, [`رد ${i}`], i); assert.equal(file.talk.length, 14);
+  assert.deepEqual(talkPairs(file, 2), [{ q: 'رسالة 18', a: 'رد 18' }, { q: 'رسالة 19', a: 'رد 19' }]);
+  const c = chat(); assert.deepEqual(fileLines(c.state), []);
+}
+
+async function main() {
+  everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
+}
+main().catch(error => { console.error(error); process.exit(1); });

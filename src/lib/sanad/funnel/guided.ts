@@ -67,6 +67,10 @@ export interface GuidedContext {
   runExtraction(): Promise<void>;
   transcribeVoice(m: InboundMessage): Promise<string | null>;
   textPart(text: string): CvPart;
+  /** The job a model read in this message and Sanad does not have. */
+  closedJob(): string | null;
+  /** The jobs a model read in this message that they do not want. */
+  turnedDown(): Avoid | null;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -229,7 +233,8 @@ export function createGuided(c: GuidedContext) {
     if (years !== null) heard.years = years;
     if (!heard.field && hear.clinicDesk(text)) heard.field = { track: 'hr_admin', roleId: 'adm_reception' };
     const askedForWork = g().step === 'ask' && !js.field && !js.any || g().step === 'why' && one === 'work' || g().step === 'closed';
-    if (!heard.field && (outsideCurrentFields(text) || askedForWork && !heard.home && hear.closedJob(text))) heard.closed = hear.closedField(text);
+    if (!heard.field && c.closedJob()) heard.closed = c.closedJob();
+    else if (!heard.field && (outsideCurrentFields(text) || askedForWork && !heard.home && hear.closedJob(text))) heard.closed = hear.closedField(text);
     else if (!heard.field && (anyWork(text) || starter(text) && !js.field)) heard.any = true;
     if (out) heard.out = true;
     return heard;
@@ -244,7 +249,7 @@ export function createGuided(c: GuidedContext) {
     } else if (h.any) { js.any = true; delete js.field; }
     if (h.place) { if (!samePlace(h.place)) delete state.near; js.place = h.place; delete js.remoteOnly; }
     if (h.home) js.remoteOnly = true;
-    const left = [...new Set([...js.excluded ?? [], ...excluded ?? []])].filter(track => track !== h.field?.track);
+    const left = [...new Set([...js.excluded ?? [], ...excluded ?? [], ...c.turnedDown()?.tracks ?? []])].filter(track => track !== h.field?.track);
     if (left.length) js.excluded = left; else delete js.excluded;
     if (js.field && left.includes(js.field.track)) { delete js.field; js.any = true; }
     if (languages) js.languages = [...new Set([...js.languages ?? [], ...languages])];
@@ -833,6 +838,8 @@ export function createGuided(c: GuidedContext) {
     // «هدوّر بنفسي على جوجل» (#172) is a no, not a search for us to run.
     if (grammar.searchesAlone(text)) return false;
     const { field, place } = searchChoices(text);
+    if (c.closedJob()) { toClosed(c.closedJob()); return done(); }
+    if (c.turnedDown()) return searchAgain(text);
     if (!field && !/[?؟]/u.test(text) && text.split(/\s+/u).length <= 6 && outsideCurrentFields(text) && hear.closedField(text)) { toClosed(hear.closedField(text)); return done(); }
     return (field || place) && (saysSearch(text) || grammar.routingIntent(text) === 'job' || text.split(/\s+/u).length <= 4) && !/[?؟]/u.test(text) ? searchAgain(text) : false;
   }
@@ -843,6 +850,9 @@ export function createGuided(c: GuidedContext) {
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
     const told = await askedAr(text);
     if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
+    // Another job at the last question before their data: the search again, no answer to it.
+    const { field, place } = searchChoices(text);
+    if (c.closedJob() || c.turnedDown() || (field || place) && saysSearch(text) && !grammar.leadingYes(text) && !grammar.consentInWords(text)) return searchAgain(text);
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.yesNo(text) === 'no' && choice === null;
     if (no) {
@@ -930,11 +940,24 @@ export function createGuided(c: GuidedContext) {
     state.nudge = dueAtMs > (due.untilMs ?? 0) ? null : { ...due, dueAtMs: Math.max(dueAtMs, c.now + 3_600_000) };
   }
 
+  /** Somebody else answered them: `line`, and under it the question that is still open. */
+  function under(line: string, quiet: boolean): void {
+    s().unknownCount = 0;
+    if (g().nudge?.kind === 'greeting') g().nudge = null;
+    if (g().greeted) { if (quiet) c.reply(line); else ask(`${line}\n\n${prompt()}`); return; }
+    if (s().stage === 'new') c.event('started');
+    c.go('job_search'); ask([hello(), line, say.askAr(missing(), f())].join('\n\n')); remindGreeting();
+  }
+  /** The post itself answers this one. */
+  const adsAnswer = (text: string): boolean => text.split(/\s+/u).length <= 12 && (hear.adQuestion(text) === 'payer' || aboutAds(text) !== null);
   /** The owner's own message opened another field for them: their next words belong to the search. */
   const reopen = (): void => { if (owns()) next('ask'); };
   const priceAr = (terms: OfferTerms): string => say.priceAr(terms, f());
 
-  return { begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
+  /** They choose from the list after «إيه اللي مش مناسب؟». */
+  const backToJobs = (): void => { if (g().jobs?.length) { c.go('job_search'); next('jobs'); } };
+
+  return { hello, under, backToJobs, adsAnswer, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
 }
 export type Guided = ReturnType<typeof createGuided>;
 

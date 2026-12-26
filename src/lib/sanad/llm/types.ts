@@ -37,8 +37,13 @@ export interface SanadStructuredRequest<T> {
   maxTokens?: number;
   /** Gemini thinking tokens below the default cap, for short answers; the ledger still reserves the full cap. */
   thinkingBudget?: number;
-  /** The system text is the same for everybody and holds no customer data, so a provider may keep it cached on its side. */
-  cacheSystem?: true;
+  /** The system text is the same for everybody and holds no customer data, so a provider may keep it cached on its side. 'claude': on Claude only, where the cache
+   * costs a quarter of one reading and lives five minutes; Gemini's is rented by the hour. */
+  cacheSystem?: true | 'claude';
+  /** Give up on this request after so long (default 60 s): the caller has another answer ready. */
+  timeoutMs?: number;
+  /** A customer is waiting: the answer comes back first and its bill is booked right after. The worst case was reserved before the call either way. */
+  settleLater?: true;
   images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
   documents?: { mimeType: 'application/pdf'; base64: string; pages: number }[];
 }

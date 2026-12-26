@@ -40,6 +40,18 @@ SANAD_EVAL_SSH="-i ~/.ssh/<key> <user>@<host>" npx tsx scripts/sanad-evals/on-se
 SANAD_EVAL_SSH="…" npx tsx scripts/sanad-evals/on-server.mts --live --provider gemini-paid --only alone,best-site
 ```
 
+## The reader: required before a changed prompt is deployed
+
+`read-turn-eval` (DECISIONS #176) puts the messages of `data/read-turn.json` to
+`readMessage`, which says what a customer means, and a few questions to the answers
+given before the consent. `wrong` = an act the code should not get, `off` = the act
+is right and a fact is not. The same line: 90% `ok`, no `wrong` on a critical one, and
+`receipts/read-turn.json`. Claude only, about USD 0.02:
+
+```sh
+SANAD_EVAL_SSH="…" npx tsx scripts/sanad-evals/on-server.mts --live --provider anthropic --eval read-turn
+```
+
 A deploy replaces the container and stops a running eval: run it again.
 A new question goes into the data file reworded, never copied from a chat: this
 repository is public.

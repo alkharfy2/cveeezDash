@@ -136,7 +136,7 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
           || typeof last !== 'number' || last > nowMs - RETENTION_DAYS * DAY_MS
           || (sub?.status === 'active' && sub.endsAtMs > nowMs && sub.expiredAtMs == null)) return false;
         tx.update(ref, { subjectId: nextSubject, revokedSubjects: [...doc.revokedSubjects, doc.subjectId],
-          state: { ...initialFunnelState({ nowMs, synthetic: doc.state.synthetic }), preview: doc.state.preview,
+          state: { ...initialFunnelState({ nowMs, synthetic: doc.state.synthetic, reads: doc.state.reads }), preview: doc.state.preview,
             erasureRequestedAtMs: live.state.erasureRequestedAtMs ?? null, freshStartAtMs: live.state.freshStartAtMs ?? null,
             lastGenuineInboundMs: last } });
         return true;
