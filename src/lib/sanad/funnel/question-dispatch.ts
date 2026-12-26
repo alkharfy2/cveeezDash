@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gapKey } from '../cv/gaps';
-import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU, offerVersion, paymentListOf } from './copy';
+import { AI_NOTICE, CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU, offerVersion, paymentListOf } from './copy';
 import { guidedNotice } from './guided-copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
 
@@ -45,6 +45,10 @@ export function lastSeenAt(question: QuestionDispatch | null | undefined, atMs: 
   const seen = [question?.sentAtMs, question?.lastSentAtMs, question?.firstSentAtMs].filter((t): t is number => t != null && t < atMs);
   return seen.length ? Math.max(...seen) : null;
 }
+
+/** This message has reached them: if it carries «بقرا رسايلك وبسمع الفويسات», they have been told. A reply that was cancelled on its way told them nothing. */
+export const noticePatch = (state: Pick<FunnelState, 'readsToldAtMs'>, text: string, sentAtMs: number, sameSubject = true): { 'state.readsToldAtMs'?: number } =>
+  sameSubject && state.readsToldAtMs == null && text.includes(AI_NOTICE) ? { 'state.readsToldAtMs': sentAtMs } : {};
 
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'
   | 'state.jobSearch.menu' | 'state.offerQuestion' | 'state.payment.menu' | 'state.master.interview.question' | 'state.guided.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };

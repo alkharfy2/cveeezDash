@@ -20,6 +20,14 @@ export interface OpenAsk {
 export interface SentAsk { h: string; atMs: number; subjectId?: string; ref?: string; ask?: OpenAsk }
 export const SENT_KEPT = 4;
 
+/** One message, with the line about the AI or without it. */
+export const sentHash = (text: string): string => textHash(copy.withoutAiNotice(text));
+/** They have read that line under an earlier reply: this one, written before that arrived, goes without it. */
+export function withoutNotice<R extends { text: string; ask?: OpenAsk }>(reply: R): Pick<R, 'text' | 'ask'> {
+  const text = copy.withoutAiNotice(reply.text), { ask } = reply, cut = reply.text.length - text.length;
+  return { text, ...(ask ? { ask: ask.at > reply.text.indexOf(copy.AI_NOTICE) ? { ...ask, at: ask.at - cut } : ask } : {}) };
+}
+
 export const askHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
 const SEARCH_NOW = '\nأدوّرلك دلوقتي؟ ابعت 1.';
 /** Under «وصلني الملف ✅»: that the file arrived is an answer, the choices are not. */
@@ -99,7 +107,7 @@ function overtaken(ask: OpenAsk, stage: string | undefined, later: readonly Queu
 }
 /** Written before our last question reached them, and asking the same thing again: they are about to read it. */
 function onScreen(reply: QueuedReply, triggerAtMs: number, sent: readonly SentAsk[]): { copy: boolean; seen: SentAsk } | null {
-  const h = textHash(reply.text);
+  const h = sentHash(reply.text);
   for (const seen of [...sent].reverse()) {
     if (seen.atMs < triggerAtMs || seen.subjectId !== reply.subjectId) return null;
     if (seen.h === h) return { copy: true, seen };

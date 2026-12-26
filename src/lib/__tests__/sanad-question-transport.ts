@@ -1,4 +1,4 @@
-import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
+import { noticePatch, questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import type { FunnelInput, StepResult } from '../sanad/funnel/types';
 
 /** Synchronous transport for existing engine-only conversation fixtures.
@@ -9,6 +9,7 @@ export function deliverTestQuestions(result: StepResult, input: FunnelInput): vo
   const turn = input.kind === 'inbound' ? input.message.id : input.kind === 'retry_due' ? `retry_${input.retryId}` : `evt${atMs}`;
   result.replies.forEach((reply, index) => {
     const patch = questionDispatchPatch(result.state, turn, index, atMs, undefined, reply.kind === 'text' ? reply.text : undefined);
+    if (reply.kind === 'text' && noticePatch(result.state, reply.text, atMs)['state.readsToldAtMs']) result.state.readsToldAtMs = atMs;
     if (patch['state.master.interview.question'] && result.state.master?.interview) {
       result.state.master.interview.question = patch['state.master.interview.question'];
       if (patch['state.master.offered']) result.state.master.offered = patch['state.master.offered'];

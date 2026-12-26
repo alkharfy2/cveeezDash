@@ -334,6 +334,18 @@ async function main() {
       assert.equal(barrier.revoked, true); assert.equal(barrier.reason, 'erasure'); assert.equal(barrier.revokedAt.toMillis(), clock);
       await resetSimConversation(db, blobStore, barrierId);
     }
+    // «بقرا رسايلك» arrives while the next turn is being worked out: that turn's older copy of the state never says it did not. After an erasure it is another person.
+    for (const erased of [false, true]) {
+      const lineId = conversationIdFor('sim', `told-${erased}`, env); await ensureConversation(db, { convId: lineId, transport: 'sim', numberHash: `told-${erased}`, nowMs: clock, reads: true });
+      const ref = conversationRef(db, lineId), older = (await ref.get()).data()!.state; assert.equal(older.readsToldAtMs, undefined);
+      assert.equal((await acquireLease(db, lineId, 'line-owner', clock)).ok, true); await ref.update({ 'state.readsToldAtMs': clock - 5, 'state.hears': true });
+      const turn = { convId: lineId, owner: 'line-owner', nowMs: clock, state: erased ? { ...older, stage: 'erased' as const, erasureRequestedAtMs: clock } : older, transcript: [], inboundId: 'line-1', consents: [], handoff: null, events: [], rotateSubject: erased };
+      await commitTurn(db, turn); const state = (await ref.get()).data()!.state; assert.deepEqual([state.readsToldAtMs, state.hears], erased ? [undefined, undefined] : [clock - 5, true]);
+      // The simulator shows every reply at once, so it has told them.
+      assert.equal((await acquireLease(db, lineId, 'line-owner', clock)).ok, true); const { readsToldAtMs: _told, ...untold } = state; await ref.update({ state: untold });
+      await commitTurn(db, { ...turn, state: untold as typeof older, inboundId: 'line-2', rotateSubject: false, replies: [{ kind: 'text', text: `${copy.HELLO}\n${copy.AI_NOTICE}\n\n${copy.ROUTING_ASK}` }] }); assert.equal((await ref.get()).data()!.state.readsToldAtMs, clock);
+      await resetSimConversation(db, blobStore, lineId);
+    }
     // F5: simulate a crash after marking consumption but before committing the confirmation turn.
     for (const status of ['shown', 'none'] as const) {
       const label = `preview-retry-${status}`;

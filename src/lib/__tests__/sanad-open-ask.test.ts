@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { chat } from './sanad-guided-chat';
 import * as copy from '../sanad/funnel/copy';
-import { decideReply, openAsk, SENT_KEPT, type QueuedReply, type SentAsk } from '../sanad/funnel/open-ask';
+import { decideReply, openAsk, sentHash, SENT_KEPT, withoutNotice, type QueuedReply, type SentAsk } from '../sanad/funnel/open-ask';
 import { CARD_CHOICES, CARD_HEAD } from '../sanad/funnel/profile';
 import { textHash } from '../sanad/gateway/ownership';
 
@@ -10,7 +10,7 @@ const reply = (text: string, stage = 'consent', subjectId = 'one'): QueuedReply 
   const ask = openAsk(text); return { text, stage, subjectId, ...(ask ? { ask } : {}) };
 };
 const shown = (text: string, atMs: number, subjectId = 'one'): SentAsk => {
-  const ask = openAsk(text); return { h: textHash(text), atMs, subjectId, ref: `ref-${atMs}`, ...(ask ? { ask } : {}) };
+  const ask = openAsk(text); return { h: sentHash(text), atMs, subjectId, ref: `ref-${atMs}`, ...(ask ? { ask } : {}) };
 };
 const card = (body: string) => `${CARD_HEAD}\n${body}\n\n${CARD_CHOICES}`;
 const whole = (asks: boolean) => ({ send: 'whole', asks });
@@ -62,6 +62,16 @@ const offer = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: nul
   assert.deepEqual(decideReply(corrected, 10, [], [shown(old.text, 20)]), whole(true));
   const said = `عدّلت المدينة ✅\n${old.text}`, seen = shown(old.text, 20);
   assert.deepEqual(decideReply(reply(said, 'card'), 10, [], [seen]), { send: 'rest', text: 'عدّلت المدينة ✅', dropped: 'on_screen', proof: seen });
+}
+// «بقرا رسايلك وبسمع الفويسات» is no other message, and is not said a second time to whoever has just read it.
+{
+  const { AI_NOTICE, HELLO, ROUTING_ASK, ASK_CV } = copy, with_ = (text: string, stage?: string): QueuedReply => reply(text, stage);
+  const hello = with_(`${HELLO}\n${AI_NOTICE}\n\n${ROUTING_ASK}`, 'routing'), bare = withoutNotice(hello);
+  assert.equal(bare.text, `${HELLO}\n${ROUTING_ASK}`); assert.equal(bare.text.slice(bare.ask!.at), ROUTING_ASK); assert.equal(hello.text.slice(hello.ask!.at), ROUTING_ASK);
+  assert.deepEqual(withoutNotice(with_(`الأسعار:\nكذا\n\n${AI_NOTICE}`)), { text: 'الأسعار:\nكذا' });
+  const answer = with_(`الخدمة مجانية لحد هنا.\n\n${AI_NOTICE}\n\n${ASK_CV}`), rest = withoutNotice(answer); assert.equal(rest.text, `الخدمة مجانية لحد هنا.\n\n${ASK_CV}`); assert.equal(rest.text.slice(rest.ask!.at), ASK_CV);
+  assert.equal(sentHash(answer.text), sentHash(rest.text)); assert.notEqual(sentHash(answer.text), sentHash(ASK_CV));
+  assert.deepEqual(decideReply({ ...answer, ...rest }, 10, [], [shown(answer.text, 20)]), { send: 'rest', text: null, dropped: 'copy', proof: shown(answer.text, 20) });
 }
 // Whose data it was matters: a restart after an erasure asks again.
 assert.deepEqual(decideReply(reply(copy.CONSENT_NOTICE, 'consent', 'two'), 10, [], [shown(copy.CONSENT_NOTICE, 20)]), whole(true));

@@ -102,7 +102,7 @@ const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
 /** What Whisper writes for silence and music, learned from subtitles: never what a customer said («اشتركوا في القناة» would open the payment). */
 const NOT_SPEECH = /نانسي قنقر|(?:اشترك\S*|لايك).*قناه|(?:^| )ل{0,2}(?:مشاهده|مشاهدتكم|متابعه|متابعتكم)$|^(?:موسيقي|تصفيق|صمت|\D|)$/u;
 const speech = (text: string): boolean => !NOT_SPEECH.test(normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/gu, ' ').trim());
-/** #177: may this voice note be heard before the consent? Only when the first message that says so has reached them: a voice note that comes before it gets that message, and the next one is heard. */
+/** #177: may this voice note be heard before the consent? Only when they sent it after the message that says so had reached them: one that comes before it gets that message, and the next one is heard. */
 function hearsEarly(s: FunnelState, m: InboundMessage, adLead: boolean): boolean {
   return m.kind === 'voice' && !!s.reads && !!s.hears && !s.noReading && !s.synthetic && !s.consent && !s.paid && s.owner === 'sanad'
     && !s.pendingControl && !erasureActive(s) && ['routing', 'job_search', 'consent', 'paywall'].includes(s.stage) && !adLead;
@@ -113,7 +113,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const { message } = input, { file } = message, now = message.atMs;
   const day = state.voices && now - state.voices.sinceMs < 24 * 3_600_000 ? state.voices : { sinceMs: now, count: 0 };
   let text = '', unheard: string = copy.VOICE_FAILED, asked = false;
-  if (state.readsToldAtMs == null || (message.lastShownAtMs ?? 0) < state.readsToldAtMs) unheard = copy.WRITE_PLEASE;
+  if (state.readsToldAtMs == null || now < state.readsToldAtMs) unheard = copy.WRITE_PLEASE;
   else if (!file || file.durationBoundSec == null) unheard = copy.VOICE_FORMAT;
   else if (file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) unheard = copy.VOICE_TOO_LONG;
   else if (day.count >= FUNNEL_LIMITS.maxEarlyVoicesPerDay) unheard = copy.WRITE_PLEASE;
@@ -233,10 +233,11 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     guided.stamp(result.replies, { atMs: now, inboundId: questionKey });
     const askOf = (text: string) => guided.openAsk(text) ?? openAsk(text);
     keepFile();
-    if (first && s.reads && s.readsToldAtMs == null && mayRead() && state.owner !== 'human' && !['stopped', 'erased', 'confirming_control'].includes(s.stage) && result.handoff?.reason !== 'distress') {
+    // Until it has reached them: they wrote again within seconds and the first reply was dropped for the newer one (4 of 153 customers, Dec 26).
+    if (first && s.reads && s.readsToldAtMs == null && !s.consent && mayRead() && state.owner !== 'human' && !['stopped', 'erased', 'confirming_control'].includes(s.stage) && result.handoff?.reason !== 'distress') {
       const at = askOf(first.text)?.at ?? 0;
       first.text = underGreeting(first.text, copy.AI_NOTICE) ?? (at > 0 ? `${first.text.slice(0, at).trimEnd()}\n\n${copy.AI_NOTICE}\n\n${first.text.slice(at)}` : `${first.text}\n\n${copy.AI_NOTICE}`);
-      s.readsToldAtMs = now; s.hears = true;
+      s.hears = true;
     }
     result.asks = result.replies.map(r => r.kind === 'text' ? askOf(r.text) : null);
     return result;

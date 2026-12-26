@@ -366,6 +366,23 @@ async function main() {
       // Asked again after they read it: silence would be worse.
       clock += 60_001; const asked = await queue(notice, 2, says(CONSENT_NOTICE, clock)); await notice.run(); assert.equal((await read(asked)).status, 'sent');
       console.log('one live question: stale ones dropped, answers kept, late replies sent in the same run');
+      // «بقرا رسايلك وبسمع الفويسات»: 4 of 153 wrote again within seconds, and the only message that said so was dropped (Dec 26). Only what arrives tells them.
+      const { AI_NOTICE, ASK_JOB_SEARCH, HELLO, ROUTING_ASK } = await import('../sanad/funnel/copy'), hello = `${HELLO}\n${AI_NOTICE}\n\n${ROUTING_ASK}`;
+      const toldAt = async (item: Awaited<ReturnType<typeof seed>>) => (await item.conv.get()).data()!.state.readsToldAtMs, full = `${answer}\n\n${AI_NOTICE}\n\n${ASK_JOB_SEARCH}`, short = `${answer}\n\n${ASK_JOB_SEARCH}`;
+      const quick = await seed(says(hello, clock - 90, 'routing'), { stage: 'job_search' }), carries = await queue(quick, 1, says(full, clock - 80, 'job_search'));
+      await quick.run({ limit: 1 }); assert.equal((await quick.data()).reason, 'prompt_superseded'); if ((await read(carries)).status === 'queued') assert.equal(await toldAt(quick), undefined);
+      await quick.run(); assert.deepEqual([(await read(carries)).status, (await read(carries)).text], ['sent', full]); assert.equal(await toldAt(quick), (await read(carries)).sentAtMs);
+      const taken = await seed(says(hello, clock, 'routing'), { seq: 2 }); await taken.run(); assert.equal((await taken.data()).reason, 'owner_changed'); assert.equal(await toldAt(taken), undefined);
+      // Both were written before the first arrived, and both arrive: the second says the rest, and still asks its question.
+      const both = await seed(says(`السعر مكتوب فوق.\n\n${AI_NOTICE}`, clock - 90, 'job_search'), { stage: 'job_search' }), after = await queue(both, 1, says(full, clock - 80, 'job_search'));
+      await both.run(); const at1 = (await both.data()).sentAtMs; assert.equal(await toldAt(both), at1); assert.deepEqual([(await read(after)).status, (await read(after)).text, (await read(after)).askDropped], ['sent', short, undefined]);
+      const last = (await both.gateway.get()).data()!.sanad.sent.at(-1); assert.equal(last.ask.topic, 'search'); assert.equal(short.slice(last.ask.at), ASK_JOB_SEARCH); assert.equal((await both.gateway.get()).data()!.sanad.lastSendTextHash, textHash(short));
+      // The part of a reply that is left when its question is dropped tells them as well.
+      const part = await seed(says(full, clock - 90, 'job_search'), { stage: 'awaiting_cv' }), newer = await queue(part, 1, says(ASK_CV, clock - 80, 'awaiting_cv')); await part.run();
+      assert.deepEqual([(await part.data()).text, (await part.data()).askDropped, (await read(newer)).status], [`${answer}\n\n${AI_NOTICE}`, 'newer', 'sent']); assert.equal(await toldAt(part), (await part.data()).sentAtMs);
+      // Marked by the version before this one when it was written, and still on its way: it leaves whole.
+      const before26 = await seed(says(hello, clock, 'routing'), { stage: 'routing' }); await before26.conv.update({ 'state.readsToldAtMs': clock }); await before26.run(); assert.deepEqual([(await before26.data()).status, (await before26.data()).text], ['sent', hello]);
+      console.log('the line about the AI counts only when a message with it arrived, and is said once');
     }
     // The echo guard is written BEFORE the transport call: WhatsApp's fromMe echo can outrun the post-send commit.
     {
