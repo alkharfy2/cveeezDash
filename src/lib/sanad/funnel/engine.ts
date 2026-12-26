@@ -12,8 +12,8 @@ import { isQuestion } from './guided-hear';
 import { forWomanAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
-import { fileLines, fileNote, fileTurn, talkLines, talkPairs } from './customer-file';
-import { planTurn, readAvoid, readByRules, readGender, READ_STEPS, refusesReading, type Spot } from './reader';
+import { fileLines, fileNote, fileTurn, saidLast, talkLines, talkPairs } from './customer-file';
+import { neverByModel, planTurn, readAvoid, readByRules, readGender, READ_STEPS, refusesReading, type Spot } from './reader';
 import { SALES_ANSWER_PROMPT_VERSION, type SalesAnswer, type SalesQuestion } from './sales-answer';
 import { scrubContacts } from './scrub';
 import type { OfferTerms } from '../plans/config';
@@ -134,7 +134,20 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   let methodsText: string | null = null;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
-  function finish(): StepResult {
+  /** Nobody reads again what is already on their screen: 90 times in 36 hours (Dec 26) somebody wrote something new and got the very same message. They are
+   * answered in words, with the open question in one line; when no model can answer, the fixed reply stands. */
+  async function neverTwice(): Promise<void> {
+    const [only, more] = result.replies;
+    if (message?.kind !== 'text' || !spot || spot.step === 'offer' || more || only?.kind !== 'text' || result.handoff || result.consents.length || aside || inWords || !/\p{L}/u.test(message.text) || neverByModel(message.text)) return;
+    // A card shows what they corrected, and what happens to their data is said in the approved words only, however often they ask.
+    if (spot.step === 'card' && only.text !== copy.CARD_REASK || only.text.includes(privacyDetails()) || !saidLast(s.file, womanAr(only.text))) return;
+    read ??= { own: message.text.trim(), words: null, closed: null, avoid: null };
+    const line = await lineByAi(read.own);
+    if (line) { result.replies = []; s.unknownCount = 0; replyInWords(line); }
+  }
+  const womanAr = (text: string): string => s.guided && (s.profile?.gender ?? s.heardGender) === 'female' ? forWomanAr(text) : text;
+  async function finish(): Promise<StepResult> {
+    if (input.kind === 'inbound') await neverTwice();
     if (input.kind === 'inbound' && result.replies.length) {
       if (result.replies.some(r => r.kind === 'text' && r.text.includes('اكتب «CV»'))) s.cvInvited = true; else delete s.cvInvited;
     }
@@ -184,7 +197,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         result.replies = result.replies.filter(r => r.kind === 'text' && [copy.STOPPED, copy.ERASED, copy.BACK_WITH_STAFF].includes(r.text));
       } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay) reply(stagePrompt());
     }
-    if (s.guided && (s.profile?.gender ?? s.heardGender) === 'female') for (const r of result.replies) if (r.kind === 'text') r.text = forWomanAr(r.text);
+    for (const r of result.replies) if (r.kind === 'text') r.text = womanAr(r.text);
     const first = result.replies.find(r => r.kind === 'text');
     if (aside && first && !result.handoff) first.text = underGreeting(first.text, aside) ?? `${aside}\n\n${first.text}`;
     guided.stamp(result.replies, { atMs: now, inboundId: questionKey });
@@ -511,7 +524,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const invited = step === 'offer' && !refused && answer.invite !== false && !s.preview?.unsuited && !s.salesTalk?.at(-1)?.invited && !/[?؟][^\p{L}\p{N}]*$/u.test(answer.text);
       if (step === 'search' || step === 'jobs' || step === 'consent') { replyInWords(answer.text); return true; }
       remember(text, answer.text, invited, answer.invite === false);
-      reply(step !== 'offer' ? answer.text + '\n\n' + stagePrompt() : invited ? answer.text + '\n' + await nextStep(true) : answer.text);
+      if (step !== 'offer') replyInWords(answer.text); else reply(invited ? answer.text + '\n' + await nextStep(true) : answer.text);
     }
     return true;
   }
@@ -678,7 +691,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.LOCAL_ONLY); return;
     }
     if (!jobPost && !choices.field && !choices.place && grammar.asksIfHome(text)) {
-      s.unknownCount = 0; reply([copy.HOME_OR_OFFICE, offered ? processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE : stagePrompt()].join('\n\n')); return;
+      s.unknownCount = 0; reply([copy.HOME_OR_OFFICE, offered ? consentAsk() : stagePrompt()].join('\n\n')); return;
     }
     const fromHome = !jobPost && grammar.homeJob(text);
     const onSite = !jobPost && !fromHome && (onSiteWork(text) || (!!js.remoteNone || offered && !!js.remoteOnly && !choices.field) && !!choices.place);
@@ -698,14 +711,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     // «أعمل مدرسة، خبرة ١٦ سنة» after they chose accounting: said now, not after the whole review. What they used to do is only history.
     if (offered && otherWork && detail && !choices.place && js.field && !/(?:^| )(?:و)?(?:كنت|اشتغلت|سابقا|زمان|قبل كده)(?: |$)/u.test(value)) {
-      s.unknownCount = 0; reply(copy.workNowAr(SANAD_TRACK_LABEL_AR[js.field.track]) + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE)); return;
+      s.unknownCount = 0; reply(copy.workNowAr(SANAD_TRACK_LABEL_AR[js.field.track]) + '\n\n' + consentAsk()); return;
     }
     if (offered && !picked && !choices.place && picksListedJob(text)) {
-      s.unknownCount = 0; reply(copy.JOB_PICK + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE); return;
+      s.unknownCount = 0; reply(copy.JOB_PICK + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + consentAsk()); return;
     }
     if (offered && grammar.translationRequest(text)) {
       s.unknownCount = 0; s.jobSearch = { ...js, arabicOnly: true };
-      reply(copy.JOB_TITLES_AS_POSTED + '\n\n' + copy.CONSENT_NOTICE); return;
+      reply(copy.JOB_TITLES_AS_POSTED + '\n\n' + consentAsk()); return;
     }
     // «شغل داخل محافظة قنا», asked for the field, and again: any work there (campaign 2026-12-23: three times the same menu).
     const insists = !offered && !jobPost && !choices.field && !js.field && !!choices.place && JSON.stringify(choices.place) === JSON.stringify(js.place) && /(?:^| )(?:شغل|وظيفه|وظايف|عمل|فرصه)(?: |$)/u.test(value);
@@ -730,11 +743,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         await once('near', ask, ask === copy.ASK_JOB_PLACE ? copy.ASK_JOB_PLACE_HELP : copy.ASK_JOB_PLACE); return;
       }
       if (!jobPost && grammar.waits(text)) { await once('wait', offered && processingReplyIsCurrent() ? copy.CONSENT_REASK : next, next); return; }
-      if (!jobPost && asksWhatIsAvailable(text)) { s.unknownCount = 0; reply(offered ? copy.SAME_SEARCH + '\n\n' + copy.CONSENT_NOTICE : next); return; }
+      if (!jobPost && asksWhatIsAvailable(text)) { s.unknownCount = 0; reply(offered ? copy.SAME_SEARCH + '\n\n' + consentAsk() : next); return; }
       // Age, years or a salary wish is an answer to a later question, not a misunderstanding.
-      if (detail) { s.unknownCount = 0; reply(offered ? copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_NOTICE : next); return; }
+      if (detail) { s.unknownCount = 0; reply(offered ? copy.DETAIL_NOTED + '\n\n' + consentAsk() : next); return; }
       const first = s.unknownCount === 0;
-      await unknown(offered ? first ? next : copy.CONSENT_REASK
+      // The notice is above it: one line first, the whole of it only when that was no help, and never the same words twice.
+      await unknown(offered ? first === processingReplyIsCurrent() ? copy.CONSENT_REASK : next
         : (js.field || js.any || js.remoteOnly) && !js.place ? first ? copy.ASK_JOB_PLACE_HELP : copy.JOB_SEARCH_HELP
         : js.place && !js.field ? first ? copy.ASK_JOB_FIELD_LIST : copy.JOB_SEARCH_HELP
         : first ? copy.JOB_SEARCH_HELP : copy.ASK_JOB_FIELD_LIST, FUNNEL_LIMITS.unknownBeforeSearchHandoff);
@@ -764,7 +778,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (JSON.stringify(query) === searched) {
       s.jobSearch = next;
-      reply(lead + (lead ? '' : copy.SAME_SEARCH + '\n\n') + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE); return;
+      reply(lead + (lead ? '' : copy.SAME_SEARCH + '\n\n') + (processingReplyIsCurrent() ? '' : copy.NEXT_STEP_FREE + '\n\n') + consentAsk()); return;
     }
     s.jobSearch = next; await runSearch(lead);
   }
@@ -1028,6 +1042,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function processingReplyIsCurrent(): boolean {
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
+  /** The whole notice once: while it is the question on their screen it is asked again in one line (a customer got it under every reply, Dec 25). */
+  const consentAsk = (): string => processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE;
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
@@ -2226,7 +2242,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const own = guided.owns(), at = (step: Spot['step'], picks = 0): Spot => ({ step, picks, guided: own, fresh: s.stage === 'new' || own && !s.guided!.greeted, paying: s.stage === 'paywall' && paying() });
     if (own) {
       const { step, jobs = [], ask } = s.guided!;
-      return step === 'ask' || step === 'none' ? at('search') : step === 'closed' ? at('search', 4) : step === 'confirm' ? at('search', 1) : step === 'why' ? { ...at('search', ask ? 0 : 3), listed: jobs.length } : step === 'jobs' ? at('jobs', jobs.length)
+      return step === 'ask' ? at('search') : step === 'none' ? { ...at('search'), listed: 0 } : step === 'closed' ? at('search', 4) : step === 'confirm' ? at('search', 1) : step === 'why' ? { ...at('search', ask ? 0 : 3), listed: jobs.length } : step === 'jobs' ? at('jobs', jobs.length)
         : step === 'offer' ? at('offer', s.awaiting === 'reason' ? 3 : jobs.length) : step === 'plans' ? at('offer', 2) : step === 'method' && s.stage !== 'refused' ? at('consent') : null;
     }
     switch (s.stage) {
@@ -2302,7 +2318,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.noSharingAtMs = now; event('sharing_refused');
       if (!consentAsked || guided.owns()) return say(s.stage === 'active' ? copy.NO_SHARING : copy.NO_SHARING + '\n\n' + stagePrompt());
       // «موافق بس ماتبعتوش رقمي لشركات»: the yes to everything else counts now. «لحد» may mean the outside servers too: asked again.
-      if (!/^\s*(?:(?:انا|تمام|ماشي|اه|أه|ايوه|أيوه)\s+)?موافق/u.test(text) || !/شرك|طرف|جه[اة]|موقع/u.test(text) || !processingReplyIsCurrent()) return say(copy.NO_SHARING + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
+      if (!/^\s*(?:(?:انا|تمام|ماشي|اه|أه|ايوه|أيوه)\s+)?موافق/u.test(text) || !/شرك|طرف|جه[اة]|موقع/u.test(text) || !processingReplyIsCurrent()) return say(copy.NO_SHARING + '\n\n' + consentAsk());
       s.unknownCount = 0; reply(copy.NO_SHARING); await grantProcessing(text); return true;
     }
     // A no in their own words: the consent question itself records it.
@@ -2319,7 +2335,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if ((consentAsked || s.stage === 'refused') && (consents(text) || grammar.leadingYes(text))) return false;
     if (!entitled() && grammar.lacksCv(text) && !experienceDetail(text)) {
       if (s.stage === 'awaiting_cv') return say(copy.NO_CV_WRITE);
-      if (consentAsked) return say(copy.NO_CV_NEEDED + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
+      if (consentAsked) return say(copy.NO_CV_NEEDED + '\n\n' + consentAsk());
     }
     if (!entitled() && grammar.foundWork(text)) return say(copy.FOUND_WORK);
     if (!entitled() && grammar.comesLater(text) && !searchChoices(text).field && !searchChoices(text).place) return say(copy.LATER);
@@ -2442,7 +2458,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!entitled() && grammar.nobodyAnswered(text) && !saysSearch(text)) return contextual(copy.NOBODY_ANSWERED);
     if (shortCommand && s.stage === 'job_search' && consentAsked && (grammar.moreDetails(text) || grammar.consentClarification(text))) {
-      return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
+      return say(copy.LIST_DETAILS + '\n\n' + consentAsk());
     }
     if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
     if (shortCommand && (grammar.privacyRequest(text, consentAsked) || !entitled() && (consentAsked || s.stage === 'paywall') && grammar.dataQuestion(text))) {

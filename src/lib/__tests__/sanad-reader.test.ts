@@ -9,12 +9,13 @@ import * as copy from '../sanad/funnel/copy';
 import * as grammar from '../sanad/funnel/grammar';
 import * as hear from '../sanad/funnel/guided-hear';
 import { consentNoticeVersion } from '../sanad/funnel/question-dispatch';
-import { fileLines, fileNote, fileTurn, talkPairs, type CustomerFile } from '../sanad/funnel/customer-file';
+import { fileLines, fileNote, fileTurn, saidLast, talkPairs, type CustomerFile } from '../sanad/funnel/customer-file';
 import { outsideCurrentFields, saysSearch, searchChoices } from '../sanad/funnel/job-search';
 import { openAsk } from '../sanad/funnel/open-ask';
-import { jobWords, planTurn, readAvoid, readByRules, readerUser, refusesReading, READER_SYSTEM, READING_ACTS, searchWords, toReading, type Reading, type Spot } from '../sanad/funnel/reader';
+import { jobWords, planTurn, readAvoid, readByRules, readerUser, readMessage, refusesReading, READER_SYSTEM, READING_ACTS, searchWords, toReading, type Reading, type Spot } from '../sanad/funnel/reader';
 import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 import { SANAD_ROLES, type SanadRoleId } from '../sanad/jobs/roles';
+import type { SanadLlmProvider } from '../sanad/llm/types';
 import { GOVERNORATE_LABEL_AR } from '../sanad/match/reasons';
 import { SANAD_TRACK_IDS, type SanadTrack } from '../sanad/tracks';
 
@@ -124,7 +125,7 @@ function plans() {
   assert.equal(words({ act: 'tell', age: 45 }, spot('jobs')), 'سني 45'); assert.equal(words({ act: 'tell', age: 45 }, spot('offer')), 'answer'); assert.equal(words({ act: 'tell', age: 45 }, spot('search', { guided: false })), 'answer', 'the classic search asks for no age');
   assert.equal(words({ act: 'tell' }, spot('search')), 'answer'); assert.equal(words({ act: 'tell' }, spot('search', { fresh: true })), 'own');
   // «معايا رخصة خاصة وبقالي ٨ سنين» under «رخصتك خاصة ولا مهنية؟»: the eight years are not lost.
-  has(words({ act: 'pick', pick: 1, licence: 'private', years: 8 }, spot('search', { picks: 4 })), 'خبرة 8 سنين', 'رخصة خاصة'); assert.equal(words({ act: 'pick', pick: 1, job: 'drv_driver' }, spot('search', { picks: 4 })), '1');
+  for (const text of ['معايا رخصة خاصة وبقالي ٨ سنين', 'خاصة ٨ سنين']) has(words({ act: 'pick', pick: 1, licence: 'private', years: 8 }, spot('search', { picks: 4 }), text), 'خبرة 8 سنين', 'رخصة خاصة'); assert.equal(words({ act: 'pick', pick: 1, job: 'drv_driver' }, spot('search', { picks: 4 })), '1');
   // «المكاتب دي مرتبها كام» under «إيه اللي مش مناسب؟ 2 المرتب» asks; it rejects nothing.
   assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('search', { picks: 3, listed: 3 })), 'answer'); assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('jobs', { picks: 3 })), '2');
   // «خليها بتاعة المكاتب» under «إيه اللي مش مناسب؟» is a job, not the second reason.
@@ -231,6 +232,57 @@ async function whyNone() {
   }
 }
 
+/** The four answers under «لسه مش عندي» (guided): whatever else they wrote got «اكتب رقم الاختيار من 1 لـ4», and what they said was lost. */
+async function menuListens() {
+  const said: Record<string, Partial<Reading>> = { 'مبيض محارة ونقاشة ٢٠ سنة': { act: 'search', job: 'other', jobAr: 'مبيض محارة ونقاش', years: 20 }, '٨ الاف على الاقل': { act: 'other_jobs', place: 'qalyubia', minSalary: 8000, why: 'pay' }, 'انا ساكن في بنها جنب المحطة': { act: 'search', place: 'qalyubia', job: 'other', jobAr: 'مبيض محارة', years: 20 },
+    'ولا واحدة والمرتبات ضعيفة': { act: 'other_jobs', why: 'pay' }, 'محتاجه مجال عمل غير التدريس مسائي': { act: 'search' }, 'طيب ابعتلي لما ينزل حاجه': { act: 'later' }, 'طب وانتو بتكسبوا منين يعني': { act: 'ask' }, 'بشتغل كمان تركيب سيراميك وبلاط': { act: 'search', job: 'other', jobAr: 'مركب سيراميك' } };
+  const menu = async (...turns: string[]) => { const c = chat(reads(said, { answer: () => 'سطر يرد على السؤال.' })); await c.say('السلام عليكم'); has(await c.say('مبيض محارة ونقاشة ٢٠ سنة'), 'الاختيار الرابع'); let reply = ''; for (const text of turns) reply = await c.say(text); return { c, reply }; };
+  for (const text of ['انا في القليوبية', 'انا ساكن في بنها جنب المحطة', '٨ الاف على الاقل']) { const { c, reply } = await menu(text); has(reply, 'أدوّرلك على شغل إيه'); lacks(reply, 'من 1 لـ4'); assert.equal(c.state.jobSearch?.place?.governorate, 'qalyubia', text);
+    const next = await c.say('كاشير'); has(next, 'الشغل: كاشير', 'المكان: القليوبية', 'الخبرة: 20 سنة'); assert.equal(c.state.guided?.minSalary, text.startsWith('٨') ? 8000 : undefined); }
+  for (const text of ['ولا واحدة والمرتبات ضعيفة', 'محتاجه مجال عمل غير التدريس مسائي']) has((await menu(text)).reply, 'أدوّرلك على شغل إيه');
+  // Nothing is searched for a job Sanad does not have, so no promise to look every day.
+  { const { c, reply } = await menu('طيب ابعتلي لما ينزل حاجه'); has(reply, 'cveeez.net/talent'); assert.notEqual(c.state.guided?.nudge?.kind, 'watch'); }
+  has((await menu('طب وانتو بتكسبوا منين يعني')).reply, 'سطر يرد على السؤال.', 'من 1 لـ4'); has((await menu('بشتغل كمان تركيب سيراميك وبلاط')).reply, '«مركب سيراميك» لسه مش عندي');
+  // The four answers still work, before and after such a message.
+  for (const turns of [['1'], ['انا في القليوبية', '1'], ['الاختيار الاول']]) has((await menu(...turns)).reply, 'cveeez.net/talent'); assert.ok((await menu('انا في القليوبية', '2')).c.state.owner === 'human');
+  // «الأول» (the place) came back with the years and the job of their file, and the same far jobs were listed again.
+  const far = [1, 2, 3].map(n => job(n, { elsewhere: true } as Partial<ReturnType<typeof job>>)), c = chat(reads({ 'الأول يا باشا': { act: 'pick', pick: 1, years: 6, place: 'gharbia', job: 'drv_delivery' } }, { jobs: [far, far] }));
+  await c.say('دليفري، 6 سنين، الغربية'); await c.say('1'); has(await c.say('ولا وظيفة'), 'إيه اللي مش مناسب'); has(await c.say('الأول يا باشا'), 'مفيش دلوقتي إعلان مندوب توصيل في الغربية', '«بلّغني»'); assert.equal(c.state.guided?.step, 'none');
+}
+
+/** The classic consent text came whole under every reply (Dec 25): once it is on their screen it is asked again in one line. */
+async function noticeOnce() {
+  for (const text of ['عايز شغل محاسب في القاهرة', 'انا خبره 5 سنوات', 'ايه المتاح']) { const c = chat({ style: 'classic' }); has(await c.say('عايز شغل محاسب في القاهرة'), copy.CONSENT_NOTICE); const again = await c.say(text); lacks(again, copy.CONSENT_NOTICE); has(again, copy.CONSENT_REASK); assert.equal((await c.say('1'), c.state.stage), 'awaiting_cv', text); }
+}
+
+/** 90 times in 36 hours (Dec 26) somebody wrote something new and got the very message that was on their screen. */
+async function neverTwice() {
+  const answer = (q: string) => `رد على «${q}».`, unread = (over: ChatConfig = {}): ChatConfig => ({ reads: true, reader: () => null, answer, ...over });
+  for (const [style, ...start] of [['guided', 'كاشير، 3 سنين، الجيزة'], ['guided', 'كاشير، 3 سنين، الجيزة', '1'], ['guided', 'كاشير، 3 سنين، الجيزة', '1', 'ولا وظيفة'], ['classic', 'عايز شغل محاسب في القاهرة'], ['classic', 'عايز شغل محاسب في القاهرة', '1']] as const) {
+    const c = chat(unread({ style })), said: string[] = []; for (const text of start) await c.say(text);
+    for (const text of ['والنبي يا عم', 'والله يا باشا كده', 'طيب والنبي بص']) said.push(await c.say(text));
+    said.forEach((text, i) => assert.ok(!i || text !== said[i - 1], `${style}: ${said.join('\n--\n')}`)); assert.equal(c.state.owner, 'sanad');
+    if (style === 'guided') { has(said[1], 'رد على «والله يا باشا كده».\n\n', said[0]); assert.equal(c.state.unknownCount, 1); }
+    // While they write their work: the long question once, not under every answer.
+    else if (start.length > 1) { has(said[0], 'رد على «', copy.ASK_EXPERIENCE); assert.equal(said[1], 'رد على «والله يا باشا كده».'); has(said[2], copy.ASK_EXPERIENCE); }
+  }
+  // The model is down: the fixed reply stands, as before. A number is an answer to our list, never a question for a model.
+  const down = chat({ reads: true, reader: () => null, answer: () => null }); await down.say('كاشير، 3 سنين، الجيزة'); has(await down.say('والنبي يا عم'), 'لو صح'); has(await down.say('والله يا عم'), 'لو صح');
+  const digit = chat(unread({ answer: () => { throw new Error('a model answered a number'); } })); await digit.say('كاشير، 3 سنين، الجيزة'); await digit.say('9'); await digit.say('9');
+  // Whoever is not read (they refused it) is not answered by a model either.
+  const no = chat(unread({ answer: () => { throw new Error('answered after a no'); } })); await no.say('كاشير، 3 سنين، الجيزة'); await no.say('مش عايز ذكاء اصطناعي'); await no.say('والنبي يا عم'); await no.say('والنبي يا باشا');
+  // The no itself, a stop, an erasure, money and privacy keep the approved words however often they are written: no model sees them.
+  for (const text of ['مش عايز ذكاء اصطناعي', 'متقراش رسايلي', 'امسح بياناتي', 'وقف الرسايل', 'بياناتي بتروح لمين؟', 'انا حولت الفلوس', 'مش موافق على التحليل', 'مش عايز بياناتي تتبعت لحد']) for (const start of [['كاشير، 3 سنين، الجيزة'], ['كاشير، 3 سنين، الجيزة', '1']]) {
+    const asked: string[] = [], never = chat(unread({ answer: q => { asked.push(q); return 'رد'; } })); for (const one of start) await never.say(one);
+    for (let i = 0; i < 3; i++) await never.say(text).catch(() => ''); assert.deepEqual(asked, [], text);
+  }
+  // «ماشي» after «هدوّر كل يوم لمدة أسبوعين», and the glued «ولاوظيفه».
+  const w = chat({ jobs: [[]] }); await w.say('كاشير، 3 سنين، الجيزة'); has(await w.say('1'), '«بلّغني»'); has(await w.say('بلغنى'), 'هدوّر كل يوم'); assert.equal(await w.say('ماشى'), copy.CHAT_COURTESY); assert.equal(w.state.guided?.nudge?.kind, 'watch'); lacks(await w.say('والنبي يا عم'), 'بلّغني');
+  for (const text of ['طيب لو نزل حاجة قريبة قولي', 'ابقى كلمني لما ينزل شغل', 'لو لقيت حاجه ابعتلي', 'عرفني اول ما ينزل حاجة']) assert.ok(hear.asksToWatch(text), text); for (const text of ['ابعتلي رقم الشركة', 'قولي المرتب كام', 'كلمني بكرة', 'لو في شغل تاني قولي عليه']) assert.ok(!hear.asksToWatch(text), text);
+  const later = chat(reads({ 'طيب لو نزل حاجة قريبة قولي': { act: 'later' } }, { jobs: [[]] })); await later.say('كاشير، 3 سنين، الجيزة').catch(() => ''); await later.say('1'); has(await later.say('طيب لو نزل حاجة قريبة قولي'), 'هدوّر كل يوم');
+  const g = chat(); await g.say('كاشير، 3 سنين، الجيزة'); await g.say('1'); has(await g.say('ولاوظيفه'), 'إيه اللي مش مناسب');
+}
+
 /** The consent: only their own words give it or refuse it, whatever the model heard. */
 async function consentStaysTheirs() {
   for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
@@ -269,12 +321,22 @@ function theFile() {
   let file = fileTurn(null, 'رقمي 01012345678', ['تمام'], 1); assert.deepEqual(file.talk.map(({ by }) => by), ['customer', 'sanad']); lacks(file.talk[0].text, '01012345678');
   file = fileTurn(file, null, ['س'.repeat(900)], 2); assert.ok(file.talk[2].text.length < 340 && file.talk[2].text.includes(' … ')); for (let i = 0; i < 20; i++) file = fileTurn(file, `رسالة ${i}`, [`رد ${i}`], i); assert.equal(file.talk.length, 14);
   assert.deepEqual(talkPairs(file, 2), [{ q: 'رسالة 18', a: 'رد 18' }, { q: 'رسالة 19', a: 'رد 19' }]);
+  // Two long messages that differ only in the middle are not the same one.
+  const long = (middle: string) => 'أ'.repeat(300) + middle + 'ب'.repeat(300), told = fileTurn(null, 'اهلا', [long('١')], 1);
+  assert.ok(saidLast(told, long('١'))); assert.ok(!saidLast(told, long('٢'))); assert.ok(saidLast(fileTurn(told, 'طيب', [], 2), long('١')), 'a message we passed over changes nothing'); assert.ok(!saidLast(fileTurn(told, 'طيب', ['تمام'], 2), long('١')));
   const c = chat(); assert.deepEqual(fileLines(c.state), []);
+}
+
+/** «لو نزل حاجة قريبة قولي» came back as another governorate: near them is no place, unless they name one. */
+async function nearIsNoPlace() {
+  const model = { id: 'anthropic', model: 'script', trainsOnInputs: false, budgeted: true, structured: async () => ({ json: { act: 'search', place: 'sharqia' } }) } as unknown as SanadLlmProvider;
+  for (const [message, place] of [['طيب لو نزل حاجة قريبة قولي', undefined], ['عايز شغل قريب من البيت', undefined], ['قريب مني يا ريت', undefined], ['حاجه قريبه من العاشر', 'sharqia'], ['قريب انا ساكن في كفر صقر', 'sharqia'], ['حاجه قريبه من بيتي في زفتى', 'sharqia'], ['دليفري خبره ٦ سنين قرية الشين', 'sharqia']] as const)
+    assert.equal((await readMessage({ providers: [model], env: {} }, { message, step: '', file: [], jobs: [], talk: [], question: '' }, { dataClass: 'public' }))?.place, place, message);
 }
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });

@@ -1377,7 +1377,7 @@ async function main(): Promise<void> {
     const f = fake(), list = await run(initial, inbound('بدور على شغل محاسب في الجيزة'), f);
     assert.ok(text(list).endsWith(copy.CONSENT_NOTICE)); assert.ok(copy.CONSENT_NOTICE.endsWith('مش موافق'), 'the choices are the last line');
     const detail = await run(list.state, inbound('انا خبره 5سنوات'), f);
-    assert.equal(text(detail), copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_NOTICE); assert.ok(detail.state.cvDraft?.includes('5سنوات'));
+    assert.equal(text(detail), copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_REASK, 'the whole notice is above it already'); assert.ok(detail.state.cvDraft?.includes('5سنوات'));
     const more = await run(list.state, inbound('ممكن تفاصيل اكتر'), f);
     assert.equal(text(more), copy.LIST_DETAILS + '\n\n' + copy.CONSENT_REASK);
     assert.equal(text(await run(more.state, inbound('تمام شكرا'), f)), copy.CHAT_COURTESY + '\n\n' + copy.CONSENT_REASK);
@@ -1516,7 +1516,7 @@ async function main(): Promise<void> {
     // Campaign 2026-12-22: «ترجم بالعربي» on the list is answered, not counted toward a handoff.
     for (const ask of ['ترجم بالعربي', 'مش بالانجليزي ياريت عربي']) {
       const tr = await run(again.state, inbound(ask), f);
-      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED + '\n\n' + copy.CONSENT_NOTICE); assert.equal(tr.handoff, null);
+      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED + '\n\n' + copy.CONSENT_REASK); assert.equal(tr.handoff, null);
       assert.equal(tr.state.jobSearch?.arabicOnly, true); assert.equal(tr.state.unknownCount, 0);
     }
     f.services.suggestJobs = async () => [];

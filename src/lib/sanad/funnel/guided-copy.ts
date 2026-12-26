@@ -108,7 +108,8 @@ export const ageAppliedAr = 'تمام، شلت الوظايف اللي السن 
 /** `where`: «في القاهرة», «من البيت». */
 export const noneAr = (work: string, where: string | null, more: boolean, f: F): string => paragraphs(
   `مفيش دلوقتي ${more ? 'إعلانات تانية لـ' : 'إعلان '}${work}${where ? ` ${where}` : ''}، فمش هطلب من حضرتك اشتراك.`, nonePromptAr(f));
-export const nonePromptAr = (f: F): string => `${w(f, 'لو تحب', 'لو تحبي')} أبلّغك أول ما ينزل إعلان مناسب، ${write(f)} «بلّغني».\nولو ${w(f, 'تحب', 'تحبي')} مجال تاني أو محافظة تانية، ${write(f)}هم وأدوّر فيهم.`;
+/** `watching`: they asked to be told already. */
+export const nonePromptAr = (f: F, watching = false): string => `${watching ? 'لو' : `${w(f, 'لو تحب', 'لو تحبي')} أبلّغك أول ما ينزل إعلان مناسب، ${write(f)} «بلّغني».\nولو`} ${w(f, 'تحب', 'تحبي')} مجال تاني أو محافظة تانية، ${write(f)}هم وأدوّر فيهم.`;
 export const watchingAr = 'تمام. هدوّر كل يوم لمدة أسبوعين، ولو نزل إعلان مناسب هبعتهولك هنا.';
 export const foundLaterAr = 'لقيت اللي طلبت أبلّغك بيه 👇';
 
