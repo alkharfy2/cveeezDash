@@ -394,6 +394,8 @@ async function onlyAPlainYes() {
   ] as const) for (const text of yes) { const c = await make(); await c.say(text); assert.ok(c.state.consent, `${name}: ${text}`); }
   for (const text of ['موافق بس مش للشركات', 'موافق بس مش موافق على مشاركة بياناتي مع الشركات', 'موافق بس متبعتوش رقمي لشركات']) { const c = await list(); await c.say(text); assert.ok(c.state.noSharingAtMs, text); }
   for (const [name, make] of Object.entries({ list, asked, method })) for (const text of ['موافق بس ما تبعتوش بياناتي للشركات', 'موافق بس أوعوا تبعتوا بياناتي للشركات', 'موافق بس متبعتوش بياناتي للشركات، ينفع كده؟']) { const c = await make(); await c.say(text); await c.say('موافق'); assert.ok(c.state.noSharingAtMs, `${name}: ${text}`); }
+  // A change to a CV is no order for one: nobody hands them to the sales team for it.
+  const edits = await left(); await edits.say('عاوز اعدل السيفي'); assert.equal(edits.state.owner, 'sanad');
   const twice = await method(); await twice.say('مش موافق'); await twice.say('2'); await twice.say('2'); assert.equal(twice.state.consent, null, '«2» after a no');
   // The model hears a yes: their own words still decide, both ways.
   for (const text of ['أيوه ابدأ التحليل', 'اه ماشي حللوا']) { const c = await list(reads({ [text]: { act: 'yes' } }, { style: 'classic', jobs: [[job(1), job(2)]] })); await c.say(text); assert.ok(c.state.consent, text); }

@@ -2883,7 +2883,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (afterTheirNo(m.text)) break;
         if (processingReplyIsCurrent()) await grantProcessing(m.text); else toConsent();
       }
-      else if (m.kind === 'text' && orderOf(m.text)) await route(orderOf(m.text));
+      else if (m.kind === 'text' && orderOf(m.text) && !grammar.cvEditRequest(m.text)) await route(orderOf(m.text));
       // «لو حابب نكمل ابعت «موافق»» five times to somebody who sent their name, degree and phone, and asked «ابعت موافق على اى» (Dec 26): the hint once, then
       // the question itself, which says what they agree to. After a second no nobody is asked again.
       // A free search needs no consent, a yes with more words around it gets the question itself, and so does «موافق على ايه».
