@@ -28,7 +28,10 @@ const humanHandoffPhrases = [
   'human', 'human agent', 'talk to a human', 'speak to a human', 'speak to an agent',
 ].map(normalizeText);
 /** Exact short requests only: a CV or job post mentioning a person is not a handoff command. */
-export const humanHandoffRequest = (text: string): boolean => humanHandoffPhrases.includes(commandText(text))
+/** «عايز أكلم حد مش روبوت»: a person is what they ask for. */
+const NOT_A_BOT = /(?:^| )(?:مش|بلاش|من غير|غير)(?: (?:عايز|عاوز)\S?)?(?: [ات]?كلم)?(?: مع)? (?:روبوت|ربوت|بوت|ذكا\S* \S*صطناعي\S*)(?= |$)/u;
+const personNotBot = (value: string): boolean => value.split(' ').length <= 12 && NOT_A_BOT.test(value) && /(?:^| )(?:حد|موظف\S*|انسان|بني ادم|شخص|مس\S{0,2}ول\S*)(?= |$)/u.test(value.replace(NOT_A_BOT, ' '));
+export const humanHandoffRequest = (text: string): boolean => humanHandoffPhrases.includes(commandText(text)) || personNotBot(normalizeLoose(text))
   // «اكلم موظف», «ممكن حد يكلمني», «ابعتولي رقم موظف» (campaign 2026-12-23: «اكلم موظف» got how the service works, twice).
   || /^(?:(?:لو سمحت\S?|من فضلك|طيب|طب|بس|لا|انا|ممكن|عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|ياريت|يا ريت|ينفع|خليني|و) )*(?:(?:[اين]?كلم|[اين]?تكلم مع|[ات]?تواصل مع|حول(?:ني|وني) (?:ل|علي)?|(?:(?:ابعت|هات)\S* )?رقم) ?(?:ال)?(?:موظف\S*|مس\S{0,2}ول\S*|انسان|بني ادم|حد (?:من (?:ال)?(?:فريق|شركه|موظفين|خدمه)(?: عملا)?|مس\S{0,2}ول|موظف|حقيقي|بجد|من عندكم|عندكم)|خدمه عملا)|(?:حد|موظف|مس\S{0,2}ول)(?: من \S+)? (?:يكلمني|يتواصل معايا|يرد عليا|يتصل بيا))(?: (?:لو سمحت\S?|من فضلك|بقي|ضروري|دلوقتي))*$/u.test(normalizeLoose(stripInvisibleMarks(text)));
 export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text))
