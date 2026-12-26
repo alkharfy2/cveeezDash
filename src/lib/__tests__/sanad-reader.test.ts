@@ -374,7 +374,8 @@ async function onlyAPlainYes() {
     'موافق بس مش موافق على تحليل بياناتي ومتشاركوش رقمي مع شركات', 'موافق على الوظيفة بس متبعتوش رقمي للشركات',
     'اه بس مش موافق على التخزين ومتشاركوش رقمي مع شركات', 'ماشي بس لو مجاني ومتبعتوش رقمي لشركات', 'ماشي بس عايز التانية متبعتوش رقمي لشركات', 'موافق بس رجعت في كلامي', 'موافق بس متقروش السي في', 'موافق عالشغل بس', 'موافق يعني ايه',
     'موافق في حالة إن ده مجاني', 'موافق❓', '٢❓', 'اه\nالتانية', 'ماشي\nبلغني', 'انت حللت بياناتي', 'ما كملتش', 'متبعتليش كل الأسئلة مرة واحدة', 'متسألنيش سؤال سؤال', 'ينفع ابعت ملف قديم', 'الملف القديم ضاع',
-    'موافق لو هتشغلوني', 'موافق بس الأول عرفني التفاصيل', 'اه بس مين هيشوف بياناتي', 'موافق بس امسحوا بياناتي بعدها'];
+    'موافق لو هتشغلوني', 'موافق بس الأول عرفني التفاصيل', 'اه بس مين هيشوف بياناتي', 'موافق بس امسحوا بياناتي بعدها',
+    'موافق أنا طالب بس لا خلاص مش عايز', 'موافق إن كان المرتب كويس', 'موافق عندي سؤال ينفع أرفض التحليل', 'موافق أكون عامل نظافة', 'انت موافق'];
   const list = async (config: ChatConfig = {}) => { const c = chat({ style: 'classic', jobs: [[job(1), job(2)]], ...config }); await c.say('عايز شغل محاسب في القاهرة'); return c; };
   const asked = async (config: ChatConfig = {}) => { const c = await list(config); c.state.stage = 'consent'; c.state.jobSearch = null; return c; };
   const left = async (config: ChatConfig = {}) => { const c = await list(config); c.state.stage = 'refused'; c.state.jobSearch = null; return c; };
@@ -392,6 +393,8 @@ async function onlyAPlainYes() {
     ['method', method, ['1', '2', '3', 'موافق', 'التانية', 'الطريقة التانية', 'رقم 2', 'اسألني سؤال سؤال', 'مش عارف اكتب اسألني سؤال سؤال', 'هبعت الملف القديم', 'ابعتلي كل الأسئلة مرة واحدة', 'معنديش ملف قديم اسألني سؤال سؤال', 'موافق وعندي خبرة ٥ سنين']],
   ] as const) for (const text of yes) { const c = await make(); await c.say(text); assert.ok(c.state.consent, `${name}: ${text}`); }
   for (const text of ['موافق بس مش للشركات', 'موافق بس مش موافق على مشاركة بياناتي مع الشركات', 'موافق بس متبعتوش رقمي لشركات']) { const c = await list(); await c.say(text); assert.ok(c.state.noSharingAtMs, text); }
+  for (const [name, make] of Object.entries({ list, asked, method })) for (const text of ['موافق بس ما تبعتوش بياناتي للشركات', 'موافق بس أوعوا تبعتوا بياناتي للشركات', 'موافق بس متبعتوش بياناتي للشركات، ينفع كده؟']) { const c = await make(); await c.say(text); await c.say('موافق'); assert.ok(c.state.noSharingAtMs, `${name}: ${text}`); }
+  const twice = await method(); await twice.say('مش موافق'); await twice.say('2'); await twice.say('2'); assert.equal(twice.state.consent, null, '«2» after a no');
   // The model hears a yes: their own words still decide, both ways.
   for (const text of ['أيوه ابدأ التحليل', 'اه ماشي حللوا']) { const c = await list(reads({ [text]: { act: 'yes' } }, { style: 'classic', jobs: [[job(1), job(2)]] })); await c.say(text); assert.ok(c.state.consent, text); }
   const polite = 'ماشي بس بلاش شركات لو سمحت', p = await list(reads({ [polite]: { act: 'yes' } }, { style: 'classic', jobs: [[job(1), job(2)]] })); await p.say(polite); assert.ok(p.state.noSharingAtMs, polite);

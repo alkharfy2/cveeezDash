@@ -881,7 +881,8 @@ export function createGuided(c: GuidedContext) {
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     // A bare «2» is a way to give the data; «2 مش موافق» is a no.
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.refusesInWords(text) && !field && !place || grammar.yesNo(text) === 'no' && (choice === null || /\p{L}/u.test(text));
-    if (no || grammar.agreesButNotToSharing(text) === 'no') {
+    // «2» after a no is that no again, not the second way.
+    if (no || grammar.agreesButNotToSharing(text) === 'no' || stopped && choice === 2 && !/\p{L}/u.test(text)) {
       if (grammar.refusesSharing(text)) { s().noSharingAtMs = c.now; c.event('sharing_refused'); }
       if (stopped) { if (s().unknownCount > 0) c.silent(); else { s().unknownCount = 1; ask(say.refusedPromptAr(f())); } return true; }
       c.refuseProcessing(text); c.reply(say.refusedAr(f())); return done();
