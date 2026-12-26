@@ -31,6 +31,8 @@ export type ReadingAct = (typeof READING_ACTS)[number];
 const FAMILY_WORD: Partial<Record<SanadTrack, string>> = { engineering: 'مهندس', tech: 'برمجة', hospitality: 'مطاعم وفنادق', trades: 'فني' };
 const PLACES = [...Object.keys(GOVERNORATE_LABEL_AR), 'greater_cairo', 'anywhere', 'abroad'] as const;
 
+const WHYS = ['far', 'pay', 'kind', 'hours'] as const;
+type Why = (typeof WHYS)[number];
 export interface Reading {
   act: ReadingAct;
   /** They also asked something, or raised a doubt, that wants an answer in words. */
@@ -47,6 +49,8 @@ export interface Reading {
   notWanted?: (SanadRoleId | SanadTrack)[];
   minSalary?: number;
   licence?: Licence;
+  /** Why the jobs they saw do not suit them. */
+  why?: Why;
   /** One line worth remembering, in Arabic. */
   note?: string;
 }
@@ -54,7 +58,7 @@ export interface Reading {
 const wireSchema = z.object({
   act: z.enum(READING_ACTS), asks: z.boolean(), pick: z.number().int().optional(), job: z.string().optional(), jobAr: z.string().optional(), place: z.string().optional(),
   home: z.boolean().optional(), years: z.number().optional(), age: z.number().int().optional(), gender: z.enum(['male', 'female']).optional(),
-  notWanted: z.array(z.string()).optional(), minSalary: z.number().optional(), licence: z.enum(LICENCES).optional(), note: z.string().optional(),
+  notWanted: z.array(z.string()).optional(), minSalary: z.number().optional(), licence: z.enum(LICENCES).optional(), why: z.enum(WHYS).optional(), note: z.string().optional(),
 }).strict();
 const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(wireSchema, { $refStrategy: 'none' });
 /** One bad detail costs that detail, never the reading. */
@@ -62,7 +66,7 @@ const maybe = <T extends z.ZodTypeAny>(type: T) => type.nullish().catch(undefine
 const rawSchema = z.object({
   act: z.enum(READING_ACTS), asks: z.boolean().nullish().catch(false), pick: maybe(z.coerce.number().int().min(1).max(9)), job: maybe(z.string()), jobAr: maybe(z.string()), place: maybe(z.string()),
   home: maybe(z.boolean()), years: maybe(z.coerce.number().min(0).max(45)), age: maybe(z.coerce.number().int().min(14).max(80)), gender: maybe(z.enum(['male', 'female'])),
-  notWanted: maybe(z.array(z.string())), minSalary: maybe(z.coerce.number().min(1_000).max(100_000)), licence: maybe(z.enum(LICENCES)), note: maybe(z.string()),
+  notWanted: maybe(z.array(z.string())), minSalary: maybe(z.coerce.number().min(1_000).max(100_000)), licence: maybe(z.enum(LICENCES)), why: maybe(z.enum(WHYS)), note: maybe(z.string()),
 });
 
 const jobList = SANAD_TRACK_IDS.map(track => `${FAMILY_WORD[track] ? `${track} (not sure which one), ` : ''}${(Object.keys(SANAD_ROLES) as SanadRoleId[]).filter(id => SANAD_ROLES[id].track === track)
@@ -83,7 +87,7 @@ search = they name the work or the place they want, or change it, also as a bare
 other_jobs = the jobs shown do not suit them, and they name no other job or place. Too far, too little pay and «مش مناسب» are other_jobs.
 tell = they only say something about themselves: age, years, schooling, papers, family, hardship, that no employer answers them; or they correct what is written about them; or they say they have a CV or none, also «عندي CV جاهز، ابعته؟».
 ask = any question to Sanad (who are you, are you a robot, how do I apply, may I send a voice note), a doubt, an objection, a problem they met («التحويل مش راضي يتم»), or a condition of theirs (paying only from their first salary): it waits for an answer.
-subscribe = they want to start the paid subscription now. pay = they know the price and ask how, where or to which number the money is sent («احول على رقم ايه»). paid = they say the money is already sent.
+subscribe = they want to start the paid subscription now. pay = they know the price and ask how, where or to which number the money is sent («احول على رقم ايه»); who offers to pay after they are hired or from their salary («لما اشتغل هديكم») sets a condition, and that is ask. paid = they say the money is already sent.
 later = they will think, ask somebody, write, send or pay at another time, or ask Sanad to wait.
 goodbye = they do not want to go on, or found a job.
 thanks = only a greeting, thanks, praise or a prayer.
@@ -102,6 +106,7 @@ years = years of work experience, 0 only when they say they have none or never w
 age = their age. gender = only when they say it or the grammar shows it («عايزة», «خريجة», «متجوزة», «جوزي», «انا ام» = female; «مراتي» = male; «عايز», «متخرج» alone shows nothing, because women write it too).
 notWanted = ids of jobs or families they say they do not want.
 minSalary = the least monthly pay in pounds they accept, when they give a number.
+why = only with other_jobs, when they say what does not suit them: far (the place or the way there), pay, kind (the work itself), hours.
 licence = private (خاصة), third (تالتة), second (تانية), first (أولى).
 note = one short Arabic line, a fact about them that will still matter next week and has no field above («معاه دبلوم تجارة», «محتاج شغل قريب من البيت عشان الأولاد», «بيشتغل دلوقتي وعايز يغيّر», «عايز كمان أمن أو مخازن»). It is never what they ask or do in this chat («مش فاهم الخصوصية», «غيّر رأيه»), nor a thing FILE says already, also in other words. Most messages have no note: leave the field out then, and write nothing in its place. Never health, religion, politics, a name, a phone number or an address.
 
@@ -141,7 +146,7 @@ export function toReading(raw: z.infer<typeof rawSchema>): Reading {
     ...(known && (known !== 'other' || jobAr) ? { job: known, ...(known === 'other' ? { jobAr: jobAr! } : {}) } : {}),
     ...(place && (PLACES as readonly string[]).includes(place) ? { place: place as Reading['place'] } : {}), ...(raw.home ? { home: true as const } : {}),
     ...(years !== undefined ? { years } : {}), ...(age !== undefined ? { age } : {}), ...(raw.gender ? { gender: raw.gender } : {}),
-    ...(notWanted.length ? { notWanted } : {}), ...(raw.minSalary ? { minSalary: Math.round(raw.minSalary) } : {}), ...(raw.licence ? { licence: raw.licence } : {}),
+    ...(notWanted.length ? { notWanted } : {}), ...(raw.minSalary ? { minSalary: Math.round(raw.minSalary) } : {}), ...(raw.licence ? { licence: raw.licence } : {}), ...(raw.why && raw.act === 'other_jobs' ? { why: raw.why } : {}),
     ...(note && note.length > 3 && !NO_NOTE.test(normalizeLoose(note)) && !PRIVATE_NOTE.test(normalizeLoose(note)) && !containsContact(note) ? { note } : {}),
   };
 }
@@ -242,27 +247,44 @@ export interface Spot {
 }
 /** `own`: the rules read their words. `words`: the rules read this instead. `answer`: they are answered in words first. */
 export type Plan = { do: 'own' } | { do: 'answer' } | /** They get the approved text about their data. */ { do: 'data' } | { do: 'words'; text: string; /** What they asked besides is answered above the reply. */ also: boolean; /** The rules hear the same in their own words. */ agree: boolean; /** It answers the list of jobs, not the question under it. */ back?: true };
-const COMMAND = { person: 'عايز أكلم حد من الفريق', cv: 'عايز أعمل CV', linkedin: 'عايز أعمل لينكدإن', subscribe: 'عايز أشترك', pay: 'أدفع إزاي', later: 'هفكر وأرد عليك',
-  goodbye: 'مش عايز خلاص', thanks: 'شكرا', agreed: 'موافق', yes: 'أيوه', no: 'لأ', other_jobs: 'ولا وظيفة مناسبة' } as const;
+const COMMAND = { search: 'بدوّر على شغل', person: 'عايز أكلم حد من الفريق', cv: 'عايز أعمل CV', linkedin: 'عايز أعمل لينكدإن', subscribe: 'عايز أشترك', pay: 'أدفع إزاي', later: 'هفكر وأرد عليك',
+  goodbye: 'مش عايز خلاص', unshared: 'متبعتش رقمي لشركات', thanks: 'شكرا', agreed: 'موافق', yes: 'أيوه', no: 'لأ', other_jobs: 'ولا وظيفة مناسبة' } as const;
+/** «ولا وظيفة والكل بعيد عني» was asked «إيه اللي مش مناسب؟» (Dec 26): the reason goes with the no. */
+const REASON = { far: 'بعيد عليا', pay: 'المرتب قليل', kind: 'نوع الشغل مش مناسب' } as const;
 /** What happens to their data is answered with the approved text, never in a model's words. */
 export const DATA_QUESTION = 'بياناتي بتروح لمين؟';
+/** «اه بس بلاش شركات», «ماشي لو رقمي مش هيتبعت»: a yes with this limit is no yes, and the limit is kept. */
+const NOT_TO_COMPANIES = /(?:^| )(?:مش|لا|بلاش|من غير|بدون|محدش|\S?م\S{2,}ش)(?: \S+){0,4} \S{0,3}(?:رقمي|اسمي|ملفي|شركات|شركه)(?= |$)|(?:^| )\S{0,2}(?:رقمي|اسمي|ملفي|شركات)(?: \S+){0,3} (?:مش|لا|بلاش|محدش|\S?م\S{2,}ش)(?= |$)/u;
 const ABOUT_DATA = /(?:بيانات|معلومات)(?:ي|نا)(?!\p{L})|خصوصي|(?:رقمي|رقمنا)(?!\p{L}).*(?:شرك|حد(?!\p{L}))|(?:تعمل|تبيع|تدو)\S*(?!\p{L}).*(?:رقمي|رقمنا)(?!\p{L})/u;
-export function planTurn(r: Reading, at: Spot, text: string): Plan {
+/** «دبلوم سياحة وفنادق» is what they studied, not the work they ask for. */
+const DEGREE = /(?:^| )\S{0,2}(?:دبلوم|دبلومه|بكالوريوس|ليسانس|خريج\S{0,2}|متخرج\S{0,2}|كليه|معهد|موهل\S{0,2}|بدرس|دراسه|طالب\S?)(?: (?!و?(?:خبره|اشتغلت|شغال|كنت|عايز|عاوز|في|من)\S*)\S+){1,3}/gu;
+export function planTurn(reading: Reading, at: Spot, text: string): Plan {
+  // «عندي خبره في المخازن والبيع» came back once as a city and an age, and the work was asked again (Dec 26): what the rules heard under «بتشتغل إيه؟» stays.
+  const heard = at.step === 'search' && !at.listed && ['tell', 'search'].includes(reading.act) && !reading.job && !reading.notWanted ? searchChoices(normalizeLoose(text).replace(DEGREE, ' ')).field : undefined;
+  const r: Reading = heard ? { ...reading, job: heard.roleId ?? heard.track } : reading;
   const own: Plan = { do: 'own' }, answer: Plan = { do: 'answer' }, words = (said: string, also = false): Plan => ({ do: 'words', text: said, also, agree: false });
   const wants = !!(r.job || r.place || r.home || r.notWanted), details = at.guided && (r.years !== undefined || r.age !== undefined || !!r.minSalary || !!r.licence), facts = wants || details;
   const search = (): Plan => ({ ...words(searchWords(r, at.guided) || 'عايز شغل', r.asks) as Extract<Plan, { do: 'words' }>, 
     // «أي شغلانة في فندق» read as any job at all would lose the hotel.
     agree: !r.notWanted && (rulesAgree(r, text, at.guided) || r.job === 'any' && !!searchChoices(text).field) });
+  // «سند بدور على شغل» at «أساعدك في إيه؟ 1️⃣ بدوّر على شغل» is the first of the two, not something to answer and ask again (Dec 26).
+  const justWork = (): Plan => at.fresh && (at.guided || grammar.routingIntent(text) === 'job') ? own : !at.guided && (at.fresh || at.picks === 2) ? words(COMMAND.search, r.asks) : answer;
   if (r.act === 'ask' && !wants && ABOUT_DATA.test(normalizeLoose(text))) return at.step === 'consent' || at.step === 'offer' ? words(DATA_QUESTION) : { do: 'data' };
+  if (at.guided && (at.step === 'jobs' || at.listed) && hear.asksToWatch(text)) return own;
   // What they write as their CV or correct on the card is read from their own words.
   if (at.step === 'card') return r.act === 'ask' ? answer : own;
   if (at.step === 'data') return r.act === 'ask' ? answer : r.act === 'person' || r.act === 'linkedin' || r.act === 'later' ? words(COMMAND[r.act]) : own;
   if (at.paying) return r.act === 'ask' || r.act === 'tell' ? answer : r.act === 'person' ? words(COMMAND.person) : r.act === 'search' && wants ? search() : own;
   switch (r.act) {
-    case 'search': return facts ? search() : at.fresh ? own : answer;
+    case 'search': return facts ? search() : justWork();
     // At the offer a detail about them starts no new search.
     case 'tell': return facts && at.step !== 'offer' ? search() : at.fresh && !r.asks ? own : answer;
-    case 'other_jobs': return wants ? search() : at.step === 'jobs' || at.step === 'offer' ? words(COMMAND.other_jobs) : answer;
+    case 'other_jobs': {
+      // «إيه اللي مش مناسب؟» with its three answers is open, or the list itself.
+      const asked = !!at.listed && at.picks === 3, why = hear.tooFar(text) ? 'far' : hear.paysTooLittle(text) ? 'pay' : r.why;
+      if (!wants && at.guided && why && (asked || at.step === 'jobs' || at.step === 'offer')) return why === 'hours' ? answer : words(asked && why === 'kind' ? 'نوع الشغل' : REASON[why], r.asks);
+      return wants ? search() : at.step === 'jobs' || at.step === 'offer' ? words(COMMAND.other_jobs) : at.step === 'search' && !at.listed ? justWork() : answer;
+    }
     // Only their own words refuse the analysis.
     case 'no': return wants ? search() : at.step === 'consent' || at.fresh ? own : words(COMMAND.no);
     case 'ask': return wants && at.step === 'search' ? search() : at.step === 'offer' && (grammar.asksHowToPay(text) || grammar.asksWhereToPay(text)) ? words(COMMAND.pay) : answer;
@@ -271,7 +293,7 @@ export function planTurn(r: Reading, at: Spot, text: string): Plan {
     // «معايا رخصة خاصة وبقالي ٨ سنين» picks the first licence, and the number alone would lose the eight years.
     case 'pick': return at.step === 'search' && details ? search() : at.listed && r.asks ? answer : at.step === 'consent' || !r.pick || r.pick > at.picks ? r.asks ? answer : own : words(String(r.pick), r.asks);
     // Nobody agrees for them: their own yes and the model's reading of it, together. «اه ماشي حللوا» got the consent question again.
-    case 'yes': return at.step === 'consent' ? !wants && !r.asks && grammar.ownYes(text) ? words(COMMAND.agreed) : own : at.fresh ? own : words(COMMAND.yes);
+    case 'yes': return at.step === 'consent' ? !wants && !r.asks && grammar.ownYes(text) ? words(COMMAND.agreed) : NOT_TO_COMPANIES.test(normalizeLoose(text)) ? words(COMMAND.unshared) : own : at.fresh ? own : words(COMMAND.yes);
     case 'goodbye': return at.step === 'consent' || at.fresh ? own : words(COMMAND.goodbye);
     case 'thanks': return at.fresh ? own : words(COMMAND.thanks);
     case 'person': case 'cv': case 'linkedin': case 'subscribe': case 'pay': case 'later': return words(COMMAND[r.act]);

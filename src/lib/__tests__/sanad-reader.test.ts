@@ -91,6 +91,9 @@ async function theirOwnYes() {
   for (const text of ['اه ماشي حللوا', 'ايوه يا باشا حللوا براحتكم', 'طيب ماشي كملوا', 'نعم ابدأوا على بركة الله']) { assert.equal(yes(text), 'موافق', text); assert.equal(yes(text, 'unclear'), 'own', 'the model did not hear a yes'); }
   for (const text of ['ماشي بس محدش يشوف الكلام ده', 'اه بس من غير ما تبعتوا رقمي لحد', 'ماشي لو مجاني', 'اه بعد ما افهم', 'مش ماشي معايا', 'طيب هشوف', 'يعني ايه', 'اه بس متحللوش', 'ماشي؟']) assert.notEqual(yes(text), 'موافق', text);
   assert.equal(yes('اه ماشي بس في اسيوط', 'yes', { place: 'assiut' }), 'own'); assert.equal(yes('اه ماشي هو مجاني', 'yes', { asks: true }), 'own');
+  // A yes with a limit on the companies gets the limit kept and stays no yes.
+  for (const text of ['اه بس بلاش شركات', 'ماشي لو رقمي مش هيتبعت', 'ايوه بس رقمي لا']) { assert.equal(yes(text), 'متبعتش رقمي لشركات', text); assert.equal(yes(text, 'no'), 'own', text);
+    const limited = chat(reads({ [text]: { act: 'yes' } }, { style: 'classic', jobs: [[job(1)]] })); await limited.say('عايز شغل محاسب في القاهرة'); has(await limited.say(text), 'ملفك مش هيتبعت لشركات'); assert.equal(limited.state.consent, null); }
   const said = 'اه ماشي حللوا', c = chat({ ...reads({ [said]: { act: 'yes' } }), style: 'classic' });
   for (const text of ['السلام عليكم', '1', 'كاشير في الجيزة']) await c.say(text);
   await c.say(said); assert.ok(c.state.consent, 'the consent is given'); assert.equal(c.state.consent!.reply, 'اه ماشي حللوا', 'and kept in the words they wrote');
@@ -126,6 +129,11 @@ function plans() {
   assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('search', { picks: 3, listed: 3 })), 'answer'); assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('jobs', { picks: 3 })), '2');
   // «خليها بتاعة المكاتب» under «إيه اللي مش مناسب؟» is a job, not the second reason.
   const taken = planTurn(reading({ act: 'take', pick: 2 }), spot('search', { picks: 3, listed: 3 }), 'خليها بتاعة المكاتب'); assert.ok(taken.do === 'words' && taken.text === '2' && taken.back);
+  // The reason goes with the no, from their own words or from the model.
+  for (const [r, text, said] of [[{}, 'ولا وظيفه والكل بعيد عني', 'بعيد عليا'], [{ why: 'far' }, 'مقدرش اروح هناك', 'بعيد عليا'], [{ why: 'pay' }, 'دي متعيشش حد', 'المرتب قليل'], [{ why: 'kind' }, 'دي متعبه', 'نوع الشغل مش مناسب'], [{ why: 'hours' }, '١٢ ساعه كتير', 'answer'], [{}, 'مش عاجبني', 'ولا وظيفة مناسبة']] as const)
+    assert.equal(words({ act: 'other_jobs', ...r }, spot('jobs', { picks: 3 }), text), said, text);
+  assert.equal(words({ act: 'other_jobs', why: 'kind' }, spot('search', { picks: 3, listed: 3 })), 'نوع الشغل'); assert.equal(words({ act: 'other_jobs', why: 'far' }, spot('search', { picks: 0, listed: 3 })), 'answer', 'they are asked which place already');
+  assert.equal(words({ act: 'other_jobs', why: 'far' }, spot('offer', { guided: false, picks: 2 })), 'ولا وظيفة مناسبة');
   const listed = planTurn(reading({ act: 'take', pick: 2 }), spot('jobs', { picks: 3 }), 'بتاعة المكاتب'); assert.ok(listed.do === 'words' && listed.text === '2' && !listed.back); assert.equal(words({ act: 'take', pick: 2 }, spot('consent')), 'own');
   // What they write as their CV, or correct on the card, is theirs.
   for (const act of READING_ACTS) for (const step of ['data', 'card'] as const) {
@@ -195,6 +203,34 @@ async function bothAndClosed() {
   await w.say('عايز شغل كوافير حريمي ف المنصوره'); assert.ok(w.events.includes('outside_field')); assert.equal(w.state.jobSearch?.place?.governorate, 'dakahlia');
 }
 
+/** The first real chat with the reading on (Dec 26): «ولا وظيفه والكل بعيد عني» was asked what does not suit them. */
+async function whyNone() {
+  const said = { 'ولا وظيفه والكل بعيد عني': { act: 'other_jobs' }, 'مقدرش اروح الاماكن دي كل يوم': { act: 'other_jobs', why: 'far' }, 'دي متعيشش حد والله': { act: 'other_jobs', why: 'pay' }, 'الحاجات دي متعبه ومش سني': { act: 'other_jobs', why: 'kind' }, 'كلهم ١٢ ساعه وده كتير عليا': { act: 'other_jobs', why: 'hours' } } as const;
+  const clerk = 'عندي 64سنه\nعندي خبره في\nامساك الدفاتر المخازن\nالبيع والشراء\nانا من اسكندريه\nحاصل علي دبلوم تجاره';
+  for (const style of ['classic', 'guided'] as const) { const c = chat(reads({ [clerk]: { act: 'tell', place: 'alexandria', age: 64 } }, { style })); await c.say('بدوّر على شغل'); await c.say(clerk);
+    assert.deepEqual([c.state.jobSearch?.field?.roleId, c.state.jobSearch?.place?.governorate], ['scm_warehouse', 'alexandria'], style); }
+  assert.equal(words({ act: 'tell' }, spot('search'), 'معايا دبلوم سياحة وفنادق'), 'answer', 'a school is no job'); has(words({ act: 'tell', place: 'giza' }, spot('search'), 'دبلوم تجارة وخبرة في المخازن وساكن في الهرم'), jobWords('scm_warehouse'), 'في الجيزة');
+  // The third one: a request without a job answers «أساعدك في إيه؟».
+  for (const act of ['other_jobs', 'search'] as const) for (const text of ['سند بدور على شغل', 'يا جماعه انا قاعد من غير شغل بقالي فتره']) {
+    const c = chat(reads({ [text]: { act } }, { style: 'classic', answer: () => { throw new Error('nothing to answer'); } })), first = await c.say(text); lacks(first, copy.ROUTING_ASK); assert.equal(c.state.stage, 'job_search', first);
+    const d = chat(reads({ [text]: { act } }, { style: 'classic', answer: () => { throw new Error('nothing to answer'); } })); await d.say('السلام عليكم'); const reply = await d.say(text); lacks(reply, copy.ROUTING_ASK); assert.equal(d.state.stage, 'job_search', reply);
+  }
+  // An answer greets once.
+  const hello = chat(reads({ 'انا شوفت اعلانكم وعايز اعرف التفاصيل': { act: 'ask' } }, { style: 'classic', answer: () => 'بندوّر على شغل.' })); await hello.say('السلام عليكم');
+  assert.equal(await hello.say('انا شوفت اعلانكم وعايز اعرف التفاصيل'), `بندوّر على شغل.\n\n${copy.ROUTING_ASK}`);
+  // «ابعتلي لما ينزل حاجة» got «على راحتك» and nothing was ever sent.
+  for (const at of ['jobs', 'why'] as const) {
+    const c = chat(reads({ 'طيب ابعتلي لما ينزل حاجه': { act: 'later' }, 'عرفني المرتب بتاعهم': { act: 'ask' } }, { answer: () => 'المرتب مكتوب في كل إعلان.' })); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); if (at === 'why') await c.say('ولا وظيفة');
+    has(await c.say('عرفني المرتب بتاعهم'), 'المرتب'); assert.notEqual(c.state.guided?.step, 'none');
+    has(await c.say('طيب ابعتلي لما ينزل حاجه'), 'هدوّر كل يوم لمدة أسبوعين'); assert.deepEqual([c.state.guided?.step, c.state.guided?.nudge?.kind], ['none', 'watch']);
+  }
+  for (const [text, ask] of [['ولا وظيفه والكل بعيد عني', 'place'], ['مقدرش اروح الاماكن دي كل يوم', 'place'], ['دي متعيشش حد والله', 'salary'], ['الحاجات دي متعبه ومش سني', 'work'], ['كلهم ١٢ ساعه وده كتير عليا', undefined]] as const) for (const at of ['jobs', 'why', 'offer'] as const) {
+    const c = chat(reads(said, { answer: () => 'فاهمك، المواعيد مكتوبة في كل إعلان.' })); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); if (at === 'why') await c.say('ولا وظيفة'); if (at === 'offer') await c.say('1');
+    const reply = await c.say(text); if (ask) { assert.equal(c.state.guided?.ask, ask, `${text} at ${at}: ${reply}`); assert.equal(c.state.guided?.step, 'why'); lacks(reply, 'إيه اللي مش مناسب'); }
+    else has(reply, 'فاهمك، المواعيد');
+  }
+}
+
 /** The consent: only their own words give it or refuse it, whatever the model heard. */
 async function consentStaysTheirs() {
   for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
@@ -238,7 +274,7 @@ function theFile() {
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });

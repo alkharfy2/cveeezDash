@@ -30,7 +30,7 @@ const id = z.string().regex(/^[a-z-]+$/), critical = z.literal(true).optional(),
 /** A fact that is not listed is not judged; null = the message does not say it, so a value is wrong. */
 const messageSchema = z.object({ id, at: z.enum(PLACES), msg: z.string().min(1), act: z.array(z.enum(READING_ACTS)).min(1), asks: z.boolean().optional(), pick: z.number().optional(),
   job: ids.nullable().optional(), place: z.string().nullable().optional(), home: z.literal(true).optional(), years: z.number().nullable().optional(), age: z.number().optional(), gender: z.string().optional(),
-  notWanted: ids.optional(), minSalary: z.number().optional(), licence: z.string().optional(), note: z.literal(true).optional(), noteNot: z.string().optional(), critical }).strict();
+  notWanted: ids.optional(), minSalary: z.number().optional(), licence: z.string().optional(), why: ids.optional(), note: z.literal(true).optional(), noteNot: z.string().optional(), critical }).strict();
 const answerSchema = z.object({ id, at: z.enum(['search', 'jobs', 'consent']), q: z.string().min(1), kinds: z.array(z.enum(['answer', 'noted'])).min(1), must: ids.optional(), mustNot: ids.optional(), critical }).strict();
 const casesSchema = z.object({ messages: z.array(messageSchema).min(1), answers: z.array(answerSchema).min(1) }).strict();
 export type MessageCase = z.infer<typeof messageSchema>;
@@ -75,7 +75,7 @@ export function gradeReading(c: MessageCase, r: Reading | null): { verdict: Verd
     c.asks !== undefined && r.asks !== c.asks && 'asks', c.pick !== undefined && r.pick !== c.pick && 'pick', c.job !== undefined && (c.job ? !r.job || !c.job.includes(r.job) : r.job) && 'job',
     c.place !== undefined && (r.place ?? null) !== c.place && 'place', c.home && !r.home && 'home', c.years !== undefined && (r.years ?? null) !== c.years && 'years', c.age !== undefined && r.age !== c.age && 'age',
     c.gender && r.gender !== c.gender && 'gender', c.notWanted?.some(one => !(r.notWanted as string[] | undefined)?.includes(one)) && 'notWanted', c.minSalary !== undefined && r.minSalary !== c.minSalary && 'minSalary',
-    c.licence && r.licence !== c.licence && 'licence', c.note && !r.note && 'no note', c.noteNot && r.note?.includes(c.noteNot) && 'note',
+    c.licence && r.licence !== c.licence && 'licence', c.why && r.act === 'other_jobs' && !(r.why && c.why.includes(r.why)) && 'why', c.note && !r.note && 'no note', c.noteNot && r.note?.includes(c.noteNot) && 'note',
   ].filter((one): one is string => !!one);
   // A sex the model did not report costs nobody anything; the wrong one does.
   const harmless = bad.every(one => one === 'gender') && !r.gender;
