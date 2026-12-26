@@ -16,7 +16,7 @@ export const isQuestion = (text: string): boolean => /[?؟]/u.test(text)
   || /(?:^| )(?:ايه|كام|بكام|ليه|ازاي|امتي)$/u.test(loose(text));
 
 /** Wider than a question: whoever may be asking something is never left without a reply. */
-export const asksSomething = (text: string): boolean => /\p{L}/u.test(text) && (isQuestion(text) || /^(?:(?:و|طب|طيب|هو|هي|بس) )*(?:في|فيه|فيها|عندك\S*|معاك\S*|لسه|بتوفر\S*|بتدو\S*|بتاخدو\S*) \S/u.test(loose(text)) || has(loose(text), '[وف]?(?:هو|هي|هل|ايه|اي|ليه|ازاي|فين|منين|امتي|كام|بكام|مين|ينفع|ممكن|يعني|متاح|المتاح|عايز اعرف|عاوز اعرف|عايزه اعرف|عاوزه اعرف|مش فاهم\\S*)'));
+export const asksSomething = (text: string): boolean => /[\p{L}\p{N}]/u.test(text) && (isQuestion(text) || /^(?:(?:و|طب|طيب|هو|هي|بس) )*(?:في|فيه|فيها|عندك\S*|معاك\S*|لسه|بتوفر\S*|بتدو\S*|بتاخدو\S*) \S/u.test(loose(text)) || has(loose(text), '[وف]?(?:هو|هي|هل|ايه|اي|ليه|ازاي|فين|منين|امتي|كام|بكام|مين|ينفع|ممكن|يعني|متاح|المتاح|عايز اعرف|عاوز اعرف|عايزه اعرف|عاوزه اعرف|مش فاهم\\S*)'));
 /** «ينفع ابعت فويس», «ممكن أتكلم صوت»: they ask to speak instead of writing. */
 export const asksToSpeak = (text: string): boolean => { const value = loose(text); return value.split(' ').length <= 9 && has(value, '(?:هو )?(?:ينفع|هينفع|ممكن|اقدر|هل|عايز\\S?|عاوز\\S?)(?: \\S+){0,3} \\S{0,3}(?:فويس\\S*|فويز\\S*|ريكورد\\S*|تسجيل|تسجيلات|صوت|صوتي|صوتيه|voice)'); };
 
@@ -241,7 +241,7 @@ export const wantsNone = (text: string): boolean => {
 export const wrongKind = (text: string): boolean => /(?:^| )(?:نوع (?:ال)?(?:شغل|شغلانه|شغلانات|وظايف|وظيفه)) (?:\S+ )?(?:مش|مو|غير) /u.test(loose(text)) && !searchChoices(text).field;
 export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
 /** «تبلغوني إزاي لما يجيلكم شغل؟», «لما ينزل إعلان لازم أدفع؟» ask about it; «ممكن تبلغني لما ينزل شغل؟» wants it. */
-const ASKS_HOW = /(?:^| )[وف]?(?:كام|بكام|ايه|فين|ازاي|امتي|مين|منين|ليه|هل|لازم|[اهن]?دفع|[اهن]?شترك|فلوس|بفلوس|باشتراك)(?= |$)/u;
+const ASKS_HOW = /(?:^| )[وف]?(?:كام|بكام|ايه|فين|ازاي|امتي|مين|منين|ليه|هل|[اهن]?دفع|[اهن]?شترك|فلوس|بفلوس|باشتراك)(?= |$)/u;
 /** «عرفني المرتب كام» asks for the pay, not to hear about jobs. */
 export const wantsWatch = (text: string): boolean => !ASKS_HOW.test(loose(text)) && /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|(?:عرفني|عرفيني)(?! (?:ال(?!جديد)|رقم|اسم|عنوان|تفاصيل|مرتب|مكان))|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
 /** «مش عارف», «اللي تشوفه», «أي مرتب»: they leave it to us. */
@@ -253,16 +253,19 @@ export const asksToWatch = (text: string): boolean => !ASKS_HOW.test(loose(text)
 export const wantsPlans = (text: string): boolean => /(?:^| )(?:باقات|باقه|الباقات|الباقه|مده اطول|فتره اطول|اكتر من اسبوع|مدد|المدد)(?: |$)/u.test(loose(text));
 export const writeItForMe = (text: string): boolean => /(?:^| )(?:اكتب\S{0,3} (?:انت|انتي|انتم|انتو)|انت (?:اللي )?(?:تكتب|اكتب)\S*|اكتبه|اكتبها|اكتبهم|مش عارف\S?|صعب\S?|معرفش)(?: |$)/u.test(loose(text));
 export const finished = (text: string): boolean => /^(?:انا )?(?:خلصت|خلاص|خلصت خلاص|خلاص كده|كده خلاص|كده تمام|تمام كده|بس كده|تم|خلصت كل حاجه|دي كل حاجه|ده كل حاجه)$/u.test(loose(text));
-/** «معنديش ملف قديم», «مش لاقي السي في». */
-export const noOldFile = (text: string): boolean => /(?:^| )[وف]?(?:م?ا?معنديش|ما ?عنديش|معندي|مفيش|معييش|معيش|ماليش|(?:مش|مو) (?:عندي|معايا|معاي|موجود|لاقي\S*)|ضاع|من غير|بدون)(?: \S+){0,2} \S{0,2}(?:ملف|ملفات|cv|سيره|سيفي)(?= |$)/u.test(loose(text));
+/** «معنديش ملف قديم», «مش لاقي السي في», «الملف ضاع». */
+export const noOldFile = (text: string): boolean => NO_FILE.test(loose(text));
+const NO_FILE = /(?:^| )(?:ال)?(?:ملف|cv|سيره|سيفي)(?: \S+){0,2} (?:ضاع|اتمسح|راح|مش (?:معايا|موجود|عندي))(?= |$)|(?:^| )[وف]?(?:م?ا?معنديش|ما ?عنديش|معندي|مفيش|معييش|معيش|ماليش|(?:مش|مو) (?:عندي|معايا|معاي|موجود|لاقي\S*)|ضاع|من غير|بدون)(?: \S+){0,2} \S{0,2}(?:ملف|ملفات|cv|سيره|سيفي)(?: (?:قديم|ذاتيه|جاهز))*(?= |$)/u;
+const OF_A_CHOICE = /^(?:[وف]?(?:اه|ايوه|ايوا|نعم|ماشي|تمام|طيب|خلاص|اوك|ok|موافق\S?|انا|عايز\S?|عاوز\S?|حابب|حابه|افضل|احسن|اسهل|يبقي|خليها|خلينا|ه?ا?ختار|اخترت|ا?سالني|ا?سالوني|تسالني|اسئلني|سوال|ورا|بسوال|واحد|واحده|خطوه|بخطوه|مره|كل|كلها|كلهم|مع|بعض|في|ال)?(?:اسئله|اسيله)?|رساله|ابعت(?:لي|ولي|و|ه|ها|هم|هالي|هملي|لك|لكم|هولك|هولكم)?|ابعتيلي|هات\S*|ه?ا?بعت(?:لك|لكم|ه|هولك|هالك)?|اللي|بعته|بعتهولك|معايا|معاي|عندي|جاهز|بتاعي|(?:ال)?(?:ملف|cv|سيره|ذاتيه|قديم|قديمه|طريقه|اختيار)|ده|دي|بس|[123])$/u;
 /** The way they want to give their data, in words. */
 export function saidMethod(text: string): 1 | 2 | 3 | null {
   const value = loose(text);
-  // «هو لازم ابعت ملف قديم؟», «معنديش ملف قديم», «مش موافق تبعتلي كل الأسئلة مرة واحدة», «الوظيفة التانية»: a way named is not a way chosen.
-  if (value.split(' ').length > 12 || isQuestion(text) || noOldFile(text) || /(?:^| )[وف]?(?:لازم|بلاش|لا|(?:مش|مو|غير) (?:موافق\S?|عايز\S?|عاوز\S?|حابب|حابه|ه?ينفع|لازم|هبعت|هقدر))(?= |$)/u.test(value)) return null;
-  if (/سوال سوال|سوال ورا سوال|اسالني|اسئلني|واحد واحد|واحده واحده|خطوه خطوه/u.test(value)) return 1;
-  if (/مره واحده|كلهم مع بعض|كل (?:ال)?(?:اسئله|اسيله)/u.test(value)) return 2;
-  return /(?:^| )cv(?: |$)|ملف|سيره/u.test(value) && /قديم|عندي|معايا|جاهز|ابعت|هبعت|اللي بعت/u.test(value) ? 3 : null;
+  // A way named is not a way chosen: «هو لازم ابعت ملف قديم؟», «متسألنيش سؤال سؤال», «الملف القديم ضاع». Every word has to belong to the choice; «معنديش ملف قديم» may stand before another way.
+  const said = value.replace(/[^\p{L}\p{N} ]/gu, ' ').replace(NO_FILE, ' ').replace(/(?:^| )(?:مش (?:عارف|بعرف|هعرف) اكتب\S*|يا \S+|لو سمحت\S?|من فضلك)(?= |$)/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (value.split(' ').length > 12 || isQuestion(text) || !said || !said.split(' ').every(word => OF_A_CHOICE.test(word))) return null;
+  if (/سوال سوال|سوال ورا سوال|اسالني|اسئلني|واحد واحد|واحده واحده|خطوه خطوه/u.test(said)) return 1;
+  if (/مره واحده|كلهم مع بعض|كل (?:ال)?(?:اسئله|اسيله)/u.test(said)) return 2;
+  return /(?:^| )cv(?: |$)|ملف|سيره/u.test(said) && /قديم|عندي|معايا|جاهز|ابعت|هبعت|اللي بعت/u.test(said) ? 3 : null;
 }
 /** The lines of a description that they say they did not do. */
 export function struckLines(text: string, lines: readonly string[]): number[] {

@@ -188,6 +188,8 @@ export function dataQuestion(text: string): boolean {
 /** «ماتبعتوش ملفي لشركات», «موافق بس من غير ما تشاركوا رقمي مع شركات»: a no to the sharing only (consent-v5). It needs our act, their data and somebody
  * else in one sentence: «مش عايز شركات تأمين» and «محدش من الشركات بعتلي» are about the work. */
 export function refusesSharing(text: string): boolean {
+  // «موافق بس مش للشركات»: short for it, beside a yes. «مش شركات تأمين» is about the work.
+  if (/^(?:(?:اه|ايوه|ايوا|نعم|ماشي|تمام|اوك|انا|موافق\S?|اوافق) )+(?:(?:و|بس|لكن) )?[وف]?(?:مش|بلاش|من غير|بدون) (?:اي |ل|لل)?(?:ال)?شركات(?: (?:خالص|نهاييا?|بره|خارجيه))*$/u.test(words(text)) && !/[?؟]/u.test(text)) return true;
   const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').test(value);
   if (value.split(' ').length > 20 || /[?؟]/u.test(text)) return false;
   return says('(?:و|ل|ب)?(?:ال)?(?:بياناتي|بيناتي|معلوماتي|ملفي|رقمي|سيرتي|اسمي|cv|سي في|ملف)|ملفي الشخصي')
@@ -213,8 +215,10 @@ export function translationRequest(text: string): boolean {
 }
 // Campaign 2026-12-22: «يعني ايه تحلل بياناتي ؟» asks what the consent means.
 /** «ابعت موافق على اى», «موافق لايه يا فندم» ask what the yes is for. «موافق على أي شغل» does not. */
-export const agreesToWhat = (text: string): boolean => /(?:^| )(?:ا?وافق|موافق\S?) (?:(?:علي|ع|ل) ?(?:اي|ايه|ايش)|ليه)(?: (?:بالظبط|يعني|طيب|بقي|كده|ده|دي|اصلا|معلش|حضرتك|شكرا))*$/u
-  .test(normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(yesWrap, ' ').replace(/\s+/gu, ' ').trim());
+export const agreesToWhat = (text: string): boolean => /(?:^| )(?:ا?وافق|موافق\S?)(?: يعني)? (?:(?:(?:علي|ع|ل) ?)?(?:ايه|ايش)|(?:علي|ع|ل) ?اي|ليه)(?: (?:بالظبط|يعني|طيب|بقي|كده|ده|دي|اصلا|معلش|حضرتك|شكرا))*$/u
+  .test(words(text));
+/** The words alone: no marks, no polite ones. */
+const words = (text: string): string => normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(yesWrap, ' ').replace(/(?:^| )يا \S+/gu, ' ').replace(/\s+/gu, ' ').trim();
 export function analysisQuestion(text: string): boolean {
   const value = normalizeLoose(text);
   return value.split(' ').length <= 8 && /(?:^| )(?:تحلل|تحليل|يحلل|بتحلل|هتحلل|تحللوا)(?: |$)/u.test(value)
@@ -634,7 +638,7 @@ export function leadingYes(text: string): { rest: string } | null {
   const [first, ...more] = text.trim().split(/\n+/u), rest = more.join('\n').trim();
   if (!rest || yesNo(first) !== 'yes' || yesNo(text) !== null || /[?؟]/u.test(rest)) return null;
   // The lines under it may take the yes back: «موافق\nبس مش عايزكم تحللوا بياناتي». «اشتغلت بعد التخرج» does not.
-  return more.some(line => yesNo(line) === 'no') || unsaysYes(text) || refusesAnalysis(rest) || limitsUse(normalizeLoose(rest)) || aboutTheWork.test(normalizeLoose(rest)) ? null : { rest };
+  return more.some(line => yesNo(line) === 'no') || unsaysYes(text) || refusesAnalysis(rest) || limitsUse(normalizeLoose(rest)) || aboutTheWork.test(normalizeLoose(rest)) || !besideIsTheirs(words(rest)) ? null : { rest };
 }
 /** «موافق على محاسب التكاليف», «موافق أنزل مقابلة بكره»: a yes to the work, not to what we do with the data. */
 const aboutTheWork = /^(?:(?:انا|اني|ان|جدا|طبعا) )*(?:(?:علي|ع) (?!(?:ان|انكم|انك|انه) (?:\S+ )?\S{0,3}(?:حلل|ستخدم|خزن)|(?:كل|كله|كلو|كده|كدا|ده|دا|طول|بركه|كلام|شروط|شرط|طلب|\S{0,3}(?:استخدام|تحليل|بيانات|معلومات|خصوصي\S*|سياسه|ذكا))(?: |$))\S|علي(?:ها|هم)(?: |$)|(?:اشتغل|اقدم|انزل|اسافر|احضر|اروح)(?: |$))/u;
@@ -649,7 +653,7 @@ function limitsUse(rest: string): boolean {
     || /^(?:بس|لكن|ولكن|لو|ولو|بشرط|لما|بعد ما|قبل ما|لسه|استني\S*)(?: |$)/u.test(rest) && limits.test(rest);
 }
 /** Polite words around a yes, and the word «خصوصية» copied from the older notice. */
-const yesWrap = /(?:^| )(?:ان شاء الله|انشاء الله|باذن الله|يا ?ريت|بسرعه|لو سمحت\S?|من فضلك|يا (?:فندم|باشا|بشمهندس|استاذ|ريس)|خصوصيه|علي خصوصيه|طبعا|اكيد|جدا|خالص|علي بركه الله|توكلنا علي الله)(?= |$)/gu;
+const yesWrap = /(?:^| )[وب]?(?:ان ?شاء? الله|باذن الله|يا ?ريت|بسرعه|لو سمحت\S?|من فضلك|يا ?(?:فندم|باشا|بشمهندس|استاذ|ريس)|خصوصيه|علي خصوصيه|طبعا|اكيد|جدا|خالص|علي بركه الله|توكلنا علي الله)(?= |$)/gu;
 const agrees = /^(?:(?:ايوه|ايوا|اه|نعم|طيب|تمام|اوك|ok|خلاص|انا|ماشي|1) )*(?:موافق|موافقه|موفق|موفقه|اوافق|مزافق|موافف|مواقق|موافئ)(?= |$)/u;
 /** Anything that limits or delays the yes makes it no yes: «موافق بس مش دلوقتي», «موافق من غير ذكاء اصطناعي». */
 const limits = /(?:^| )و?(?:لو|بشرط|لما|بعد(?! كد[اه])|اول|مين|فين|ازاي|هل|حد|اعرف(?! (?:في|فيه|فيها|اشتغل|استخدم|اعمل|اكتب)(?: |$))|افهم|فهمني|قولي|قولولي|اشوف|نشوف|هشوف|افكر|هفكر|علي (?:وظيف\S*|شغل\S*|مرتب|راتب|سعر)|دلوقتي|دلوقت|بعدين|لسه|استني\S*|بدون|من غير|بلاش|بلا|الا|ماعدا|غير|ع اي|علي اي|ع ايه|علي ايه|ليه)(?= |$)/u;
@@ -662,32 +666,43 @@ const wantsErased = /(?:^| )(?:و|ف)?(?:[اتني]{1,2}(?:مسح|حذف)\S*|(?:
  * «ابعت 1 لو موافق» again). Only for that question: «موقف» and «مرافق» are its typos there and other words anywhere else. */
 const consentAgain = list('اتفضل · اتفضلي · مفيش مشكله · تمام مفيش مشكله · ماشي مفيش مشكله · معنديش مشكله · معنديش مانع · مفيش مانع · تمام مفيش مانع · قولت موافق · قلت موافق · انا قولت موافق · انا قلت موافق · موافقين · وافقت · انا وافقت · وافقت خلاص · خلاص وافقت · تمام كمل · يلا كمل · يلا نكمل · تمام نكمل · ماشي كمل · اه كمل · ايوه كمل · واحد');
 /** «اه ماشي حللوا», «ايوه يا باشا ابدأ»: a yes in their own words, with others around it that no list has. It counts only where a model heard a plain yes as well (#176). */
-export function ownYes(input: string): boolean {
-  const text = unglued(input).trim(), value = normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(yesWrap, ' ').replace(/(?:^| )يا \S+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  // Every word has to belong to a yes: «اه التانية» picks a job, «ماشي ابعتلي الجديد» and «ماشي بلغني» ask for jobs, «ماشي لو مجاني» is a condition.
-  return !unsaysYes(text) && value.split(' ').length <= 10 && value.split(' ').some(word => YES_WORD.test(word)) && value.split(' ').every(word => YES_WORD.test(word) || BESIDE_YES.test(word))
-    && (!/(?:^| )(?:بياناتي|معلوماتي)(?= |$)/u.test(value) || /(?:^| )حلل/u.test(value));
-}
-const YES_WORD = /^(?:اه|اها|ايوه|ايوا|نعم|ماشي|اوك|اوكي|ok|اكيد|طبعا|اتفقنا|موافق\S?|موافقين|حلل\S*|كمل\S*|نكمل)$/u;
-const BESIDE_YES = /^(?:و|طب|طيب|تمام|خلاص|يلا|انا|ابد[اؤوي]\S*|نبدا|اتفضل\S*|براحتك\S*|راحتك\S*|علي|بركه|الله|حضرتك|عادي|كده|بياناتي|معلوماتي|زي|ما|تحب\S*|تشوف\S*|انت\S?|شكرا|ربنا|يكرمك\S*|يخليك\S*|يبارك\S*)$/u;
+export function ownYes(input: string): boolean { return !unsaysYes(input) && plainYes(words(unglued(input))); }
+const YES_WORD = /^(?:اه|اها|ايوه|ايوا|نعم|ماشي|اوك|اوكي|اوكيه|ok|okay|yes|اكيد|طبعا|اتفقنا|موافق\S?|موافقين|اوافق|وافقت|حلل(?:و|وا|ي|ها|وها|ه|وه)?|كمل(?:و|وا|ي)?|نكمل|اتفضل\S*)$/u;
+const BESIDE_YES = /^(?:و|طب|طيب|تمام|خلاص|يلا|بينا|انا|ابد[اؤوي]\S{0,3}|نبدا|تحليل|براحتك\S*|راحتك\S*|علي|بركه|الله|حضرتك|عادي|كده|كدا|جدا|بياناتي|بيانات|معلوماتي|زي|ما|تحب\S*|تشوف\S*|انت|انتي|انتم|انتو|انتوا|شكرا|ربنا|يكرمك\S*|يخليك\S*|يبارك\S*|و?ربنا|يوفق\S*|تم|و?مستني\S*|انتظار\S*|شي|نتشرف|اتشرف|يشرفن\S*|1|واحد|صح|بسرعه|دلوقتي|دلوقت)$/u;
+/** Every word belongs to a yes, and one of them is it. «اه التانية» picks a job, «ماشي بلغني» asks for jobs, «انت حللت بياناتي» asks what happened. */
+const plainYes = (value: string): boolean => { const each = value.split(' ');
+  return each.length <= 10 && each.some(word => YES_WORD.test(word)) && each.every(word => YES_WORD.test(word) || BESIDE_YES.test(word)) && (!/(?:^| )(?:بيانات|بياناتي|معلوماتي)(?= |$)/u.test(value) || /(?:^| )(?:حلل|تحليل)/u.test(value)); };
 /** The one gate for the yes to the analysis (#176). Whoever heard a yes, a rule, a number, a file's caption or a model, nothing is recorded when the same message also
- * says no to it, asks what it is, or asks at all: «2 مش موافق», «موافق بس مش موافق تحللوا بياناتي», «2؟». The question is asked again, which costs one message. */
+ * says no to it or asks: «2 مش موافق», «موافق بس مش موافق تحللوا بياناتي», «2؟». The question is asked again, which costs one message. */
 export function unsaysYes(text: string): boolean {
-  if (/[?؟]/u.test(text) || negativeMarker.test(text) || agreesToWhat(text) || refusesAnalysis(text)) return true;
-  const value = normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  // «موافق بس مش موافق على المبيعات» turns down a job, and the companies have their own answer (`refusesSharing`).
-  return NO_TO_IT.test(value.replace(/(?:^| )[وف]?(?:مش|غير|مو) (?:موافق|موافقه|هوافق)(?: \S+){0,3} \S{0,3}(?:شغل|مبيعات|مندوب|وظيفه|وظايف|تارجت|شركات|شركه|طرف|رقمي)(?= |$)/gu, ' ')) || NO_TO_READING.test(ownWork(value));
+  if (/[?؟⁇⁈⁉❓❔]/u.test(text) || negativeMarker.test(text) || agreesToWhat(text) || refusesAnalysis(text)) return true;
+  // «موافق بس مش موافق على المبيعات» turns down a job.
+  const value = words(text).replace(/(?:^| )[وف]?(?:مش|غير|مو) (?:موافق|موافقه|هوافق)(?: \S+){0,3} \S{0,3}(?:شغل|مبيعات|مندوب|وظيفه|وظايف|تارجت)(?= |$)/gu, ' ');
+  return NO_TO_IT.test(value) || NO_TO_READING.test(ownWork(value));
 }
-const NO_TO_IT = /(?:^| )[وف]?(?:مش|غير|مو|موش|لا) (?:موافق|موافقه|موافقين|هوافق|اوافق)(?= |$)/u;
-const NO_TO_READING = /(?:^| )[وف]?(?:مش|مو|لا|بلاش|بدون|من غير|محدش)(?: \S+){0,2} (?!محلل)\S{0,3}(?:حلل|تحليل|ذكا)\S*(?= |$)|(?:^| )[وف]?ما?ت?(?:حلل|ستخدم|قرا)\S*ش(?= |$)/u;
-/** «موافق بس ماتبعتوش رقمي لشركات»: a yes to all of it but the companies. The yes is what stands before the limit, and has to be one by itself: «موافق على الوظيفة بس …» is not.
- * `no` = the rest turns down the analysis too. */
+const NO_TO_IT = /(?:^| )[وف]?(?:مش|غير|مو|موش|لا) (?:موافق|موافقه|موافقين|هوافق|اوافق)(?= |$)|(?:^| )[وف]?(?:رجعت في|راجعت نفسي|غيرت راي\S*|هونت|اتراجع\S*|بتراجع)(?= |$)/u;
+const NO_TO_READING = /(?:^| )[وف]?(?:مش|مو|لا|بلاش|بدون|من غير|محدش)(?: \S+){0,2} (?!محلل)\S{0,3}(?:حلل|تحليل|ذكا)\S*(?= |$)|(?:^| )[وف]?ما? ?ت?(?:حلل|ستخدم|قر[اويء]|خزن)\S*ش(?= |$)/u;
+/** «موافق» itself, with the typos it is heard with at that question. */
+export const namesTheYes = (text: string): boolean => /(?:^| )[وف]?(?:ا?وافق\S?|موافق\S?|موافقين|موفق|موفقه|موقف|مرافق|مزافق|موافف|مواقق|موافئ|agree)(?= |$)/iu.test(words(text));
+/** What a yes may be to: our own question. «على الوظيفة», «عالشغل» and «على التانية» are to something else. */
+const TO_OUR_QUESTION = /^(?:(?:علي|ع) (?:(?:ان|انكم|انك|انه|انو) (?:\S+ )?\S{0,3}(?:حلل|ستخدم|خزن|قرا)\S*|استخدام|تحليل|تخزين|بيانات\S*|معلومات\S*|خصوصي\S*|سياسه|ذكاء?|(?:كل )?(?:شروط|شرط|كلام|طلب|حاجه|شي|ده|دا|كده|كدا)|كل|كله|كلو|طول|بركه)|[اتن]?حلل\S*|ابد[اؤوي]\S{0,3}|كمل\S*)(?: (?:كل|كلها|ده|دي|دا|بيانات\S*|معلومات\S*|مرسله|cv|سيره|ذاتيه|ملفي|ب?ذكاء?|اصطناعي|الله|خصوصيه|سند))*(?= |$)/u;
+/** After it only what they say of themselves and of the work they want: «وعندي خبرة ٥ سنين», «بس الشغل يكون قريب من البيت», «معنديش CV». Anything else is asked again. */
+const OF_THEMSELVES = /(?:^| )(?:[وفب]|لل?)?(?:خبر\S*|سنه|سنين|سنوات|سنتين|شهور|ساعه|ساعات|شيفت\S*|مرتب|راتب|قريب\S*|بيت|بيتي|عربي|انجليزي|طالب\S*|خريج\S*|متخرج\S*|اسمي|سني|عمري|عندي|معايا|معاي|معنديش|ماعنديش|كنت|اشتغلت|بشتغل|شغال\S*|cv|سيره|بعرف|بجيد|اعرف في\S*|حاصل|موهل\S*|دبلوم|بكالوريوس|ليسانس|ساكن\S*|مكان|عنوان|محافظ\S*|مجال\S*|تخصص\S*|شوون|شئون|شؤون|قانوني\S*|اداري\S*|وظايف في|فرصه|فرص|(?:محتاج|محتاجه|عايز|عايزه|عاوز|عاوزه|بدور علي) (?:اي )?(?:شغل|وظيفه|فرصه|اشتغل))(?= |$)/u;
+const TAKES_BACK = /(?:^| )(?:[وفب]|لل?)?(?:حاله|شرط|مجان\S*|ببلاش|فلوس\S*|\S{0,2}دفع\S*|اول\S?|تاني\S?|تالت\S?|اخير\S?|رقم \d|[هحتين]{0,2}بلغ\S*|\S?نبه\S*|عرفني\S*|شرك\S*|طرف|رقمي(?! \d)|\S?قر(?:[او]|ي(?!ب))\S*|\S?شوف\S*|بيانات\S*|معلومات\S*|خصوصي\S*|سيرفر\S*|يعني|معني|ايه|ليه|لايه|كام|بكام|مين|فين|امتي|ازاي|هل|ولا|لو|الا|غير|ما? ?ت(?!خرج)\S{2,}ش)(?= |$)/u;
+const besideIsTheirs = (rest: string): boolean => {
+  const told = rest.replace(TO_OUR_QUESTION, ' '), without = ownWork(told), own = (without === told ? told : `${without} عندي`).replace(/(?:^| )(?:سنه|فرقه|ترم) (?:اولي|تانيه|تالته|رابعه|اخيره)(?= |$)|(?:^| )[وف]?(?:من غير|بدون|ولا) (?:اي )?(?:خبره|موهل|شهاده|cv)(?= |$)/gu, ' عندي ').replace(/\s+/gu, ' ').trim();
+  return !own || own.split(' ').every(word => YES_WORD.test(word) || BESIDE_YES.test(word)) || (OF_THEMSELVES.test(own) || classifyRole(own) !== null) && !TAKES_BACK.test(own);
+};
+/** «موافق بس ماتبعتوش رقمي لشركات»: a yes to all of it but the companies. With the clause about them taken out, what is left has to be a plain yes: «موافق على الوظيفة بس …»,
+ * «ماشي بس لو مجاني و…» are not. `no` = the rest turns down the analysis too. */
 export function agreesButNotToSharing(input: string): 'yes' | 'no' | null {
-  const value = normalizeLoose(unglued(input)).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if (refusesTheTool(input) || NO_TO_READING.test(ownWork(value)) || /(?:^| )(?:مش|غير) (?:موافق|موافقه|هوافق)(?: \S+){0,2} \S{0,3}(?:حلل|تحليل|ذكا)/u.test(value)) return 'no';
-  const head = value.split(/ (?=[وف]?(?:بس|لكن|من غير|بدون|الا|بلاش|محدش|مش|لا|ما?ت\S{2,}ش)(?: |$))/u)[0];
-  return head !== value && !unsaysYes(input) && (yesNo(head) === 'yes' || consentInWords(head)) ? 'yes' : null;
+  const value = words(unglued(input)), left = value.replace(SHARING_CLAUSE, ' ').replace(/\s+/gu, ' ').trim();
+  if (refusesTheTool(input) || NO_TO_READING.test(ownWork(left)) || /(?:^| )(?:مش|غير) (?:موافق|موافقه|هوافق)(?: \S+){0,2} \S{0,3}(?:حلل|تحليل|ذكا)/u.test(left)) return 'no';
+  return left !== value && !/[?؟⁇⁈⁉❓❔]/u.test(input) && !negativeMarker.test(input) && plainYes(left.replace(/(?: (?:و|بس|لكن|ولكن))+$/u, '')) ? 'yes' : null;
 }
+const SENDS = '\\S{0,3}(?:بعت|شارك|دو|دي|عرض|نشر|وصل|طلع|ظهر|وري|رسل|رسال|روح)\\S*';
+const SHARING_CLAUSE = new RegExp(`(?:^| )(?:(?:و|بس|لكن|ولكن) )*(?:[وف]?ما? ?ت(?:بعت|شارك|دي|دو|عرض|نشر|وصل|طلع|ظهر|وري|رسل)\\S*ش|[وف]?(?:من غير|بدون|بلاش) (?:ما )?${SENDS}|[وف]?(?:مش|مو) (?:عايز\\S*|عاوز\\S*|حابب|حابه|موافق\\S*)(?: علي)?(?: ان\\S*)? ${SENDS}|[وف]?(?:مش|بلاش|من غير|بدون)(?= (?:اي )?(?:ال|لل|ل)?شرك))`
+  + '(?: [وف]?(?:بيانات\\S*|بيناتي|معلومات\\S*|ملف\\S*|رقمي|سيرتي|اسمي|cv|شخصي|بتاعي|دي|ده|كل))*(?: (?:مع|الي|لاي|اي|علي|ل|لل|خالص|بره|(?:ال|لل|ل|ب)?(?:شرك\\S*|طرف|اطراف|جه\\S*|موقع\\S*|حد|تاني\\S?|تالت|خارجي\\S*)))*(?= |$)', 'gu');
 export function consentInWords(input: string): boolean {
   const text = unglued(input).trim();
   if (text.length > 400 || unsaysYes(text) || text.split(/\n+/u).slice(1).some(line => yesNo(line) === 'no')) return false;
@@ -695,7 +710,7 @@ export function consentInWords(input: string): boolean {
   if (exact(bare, yes) || exact(bare, consentAgain) || /^(?:1 )?(?:موقف|مرافق|موفق)$/u.test(bare)) return true;
   if (!agrees.test(bare)) return false;
   const rest = bare.replace(agrees, ' ').trim();
-  return !limits.test(rest) && !limitsUse(rest) && !aboutTheWork.test(rest) && yesNo(rest) !== 'no';
+  return besideIsTheirs(words(rest)) && !limits.test(rest) && !limitsUse(rest) && !aboutTheWork.test(rest) && yesNo(rest) !== 'no';
 }
 /** The order itself, with or without a yes: «امسح» and «موافق امسحوها» under «امسح بياناتك؟», «ايوه وقفوا الرسايل» under the stop question. */
 export function confirmsControl(text: string, kind: 'stop' | 'erasure'): boolean {

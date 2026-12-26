@@ -113,7 +113,7 @@ export function createGuided(c: GuidedContext) {
     const pick = hear.pickedJob(text, jobs);
     // With nobody to read it, «انا مدير حركة سيارات» says so by itself; «انا عايز التانية» does not.
     // «أنا هقدم على رقم 2» names the job by its number; «أنا مهتم بالمبيعات» names a kind of work.
-    const value = normalizeLoose(text), chooses = / \S{0,2}(?:عايز|عاوز|محتاج|اختار|اخترت|عاجب|يناسب|مناسب)/u.test(value) || !!pick && pick !== 'many' && !pick.named && / \S{0,2}(?:ختار|قدم|مهتم|رقم|وظيفه|ناوي|شايف|عجب)/u.test(value);
+    const value = normalizeLoose(text), chooses = / \S{0,2}(?:عايز|عاوز|محتاج|اختار|اخترت|عاجب|يناسب|مناسب)/u.test(value) || !!pick && pick !== 'many' && !pick.named && / (?:\S{0,2}ختار\S*|[هح]?ا?قدم|\S{0,2}(?:مهتم|رقم|وظيفه|ناوي|شايف|عجب)\S*)(?= |$)/u.test(value) && !/(?:^| )(?:قدمت|مقدم\S?|اترفض\S*|رفضو\S*|اتقبل\S*)(?= |$)/u.test(value);
     const themselves = ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') || c.readAs() === null && /^(?:يا \S+ )?(?:(?:و|ف)?انا|بشتغل|شغال\S?|اشتغلت|كنت)(?= )/u.test(value) && !chooses;
     return pick && pick !== 'many' && !pick.digit && themselves ? null : pick;
   };
@@ -675,7 +675,7 @@ export function createGuided(c: GuidedContext) {
     before = facts();
     const state = g(), choice = grammar.menuChoice(text) ?? hear.saidNumber(text), yes = grammar.yesNo(text) === 'yes' || grammar.isAcknowledgement(text);
     const done = (): true => { s().unknownCount = 0; return true; };
-    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text)) return false;
+    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text) && !(state.step === 'method' && grammar.agreesButNotToSharing(text) === 'no')) return false;
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
     if (!['method', 'questions', 'together', 'old_cv'].includes(state.step) && !grammar.saysOnlyCv(text)) {
       const offered = ['offer', 'plans'].includes(state.step), refuses = hear.withoutCv(text) && !grammar.lacksCv(text);
@@ -881,17 +881,20 @@ export function createGuided(c: GuidedContext) {
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     // A bare «2» is a way to give the data; «2 مش موافق» is a no.
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.refusesInWords(text) && !field && !place || grammar.yesNo(text) === 'no' && (choice === null || /\p{L}/u.test(text));
-    if (no) {
+    if (no || grammar.agreesButNotToSharing(text) === 'no') {
+      if (grammar.refusesSharing(text)) { s().noSharingAtMs = c.now; c.event('sharing_refused'); }
       if (stopped) { if (s().unknownCount > 0) c.silent(); else { s().unknownCount = 1; ask(say.refusedPromptAr(f())); } return true; }
       c.refuseProcessing(text); c.reply(say.refusedAr(f())); return done();
     }
     if (stopped) {
+      // «تمام» right after «مش هسجّل أي بيانات» closes it.
+      if (grammar.isAcknowledgement(text) && s().unknownCount === 0) { c.silent(); return true; }
       if (hear.asksToSpeak(text)) { c.reply(say.voiceLaterAr(f())); return done(); }
       if (hear.notSearched(text)) { c.reply(say.notSearchedAr(false)); return done(); }
       if (grammar.homeJob(text) && await searchAgain(text)) return true;
       if (grammar.routingIntent(text) === 'job' || asksForWork(text)) { c.go('job_search'); next('why', 'work'); ask(prompt()!); return done(); }
     }
-    if ((choice === null || /\p{L}/u.test(text)) && (grammar.lacksCv(text) || hear.noOldFile(text))) { ask(`${say.noCvAr}\n\n${prompt()}`); return done(); }
+    if ((choice === null || /\p{L}/u.test(text)) && (grammar.lacksCv(text) || hear.noOldFile(text)) && hear.saidMethod(text) === null) { ask(`${say.noCvAr}\n\n${prompt()}`); return done(); }
     if (grammar.unsaysYes(text)) return false;
     // «الوظيفة التانية» is a number of the list above, not a way to give the data.
     const ofTheList = /(?:^| )(?:ال)?(?:وظيفه|شغلانه|اعلان)(?= |$)/u.test(normalizeLoose(text));

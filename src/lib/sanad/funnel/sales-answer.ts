@@ -152,8 +152,8 @@ const LATER_PROMISE_AFTER = /(?:^| )(?:كل يوم|يوميا|باستمرار)(
 /** The subscription does have it, and «بلّغني» is the code's own offer; «من غير اشتراك» is neither. */
 const promisesLater = (said: string): boolean => {
   // «مش هبحثلك كل يوم» denies it, and «بنبحث في مواقع التوظيف كل يوم عمل» says how Sanad works, to nobody in particular.
-  const sentence = said.replace(/(?:^| )[وف]?مش (?:انا )?(?!بس(?: |$))[هب]\S+/gu, ' ');
-  if (!LATER_PROMISE.test(sentence) && !LATER_PROMISE_AFTER.test(sentence) || /(?:^| )[وف]?بن(?:دور|بحث) (?:\S+ ){0,2}?\S{0,3}مواقع/u.test(sentence)) return false;
+  const sentence = said.replace(/(?:^| )[وف]?مش (?:انا )?(?!بس(?: |$))[هب]\S+/gu, ' ').replace(/(?:(?:^| )كل يوم(?: عمل)?)?(?:^| )[وف]?بن(?:دور|بحث) (?:\S+ ){0,2}?\S{0,3}مواقع(?: \S*توظيف)?(?: كل يوم(?: عمل)?)?/gu, ' ');
+  if (!LATER_PROMISE.test(sentence) && !LATER_PROMISE_AFTER.test(sentence)) return false;
   // Our own offer names the word to write; «بلغني بمحافظتك وهدورلك» is a promise.
   if (/(?:^| )[وف]?(?:اكتب|ابعت|قول|رد)\S* (?:\S+ )?["«]?بلغني/u.test(sentence)) return false;
   return !/اشتراك|شترك/u.test(sentence.replace(/(?:حتي )?(?:من غير|بدون|بلا|قبل|مفيش|مش (?:محتاج\S?|لازم|شرط|ضروري|هتحتاج\S?|مطلوب)) (?:اي |ان |انك |ما )*(?:ال)?(?:اشتراك\S*|[اتي]?شترك\S*)|(?:حتي )?(?:لو|ولو) (?:ما ?|مش )\S*شترك\S*|(?:^| )\S*شترك\S*ش(?= |$)/gu, ' '));

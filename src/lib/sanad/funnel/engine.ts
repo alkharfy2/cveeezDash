@@ -666,6 +666,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!entering && !jobPost && grammar.offersCv(text) && !searchChoices(text).field) { s.unknownCount = 0; reply(copy.SEND_CV_HERE); return; }
     const answer = entering || jobPost || picked ? null : offered && (saysNo || grammar.refusesAnalysis(text) || grammar.leaves(text) || grammar.refusesTheTool(text) || grammar.refusesInWords(text) && !saysSearch(text) && !searchChoices(text).arabicOnly) ? 'no' : grammar.yesNo(text);
     if (answer === 'yes') {
+      if (offered && afterTheirNo(message?.text ?? text)) return;
       s.unknownCount = 0;
       // «موافق» under the talent-network referral accepts that offer.
       if (!offered && js.unseen && searchQuery(js)) await runSearch();
@@ -712,7 +713,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «ابعت 1 لو موافق أو 2 لو مش موافق» three times under a name and a degree, after «مش موافق»: the whole question once more, then only a new search or a question gets a reply.
     const saidNo = (): boolean => {
       if (!offered || !js.declined) return false;
-      if (grammar.routingIntent(text) === 'job' || asksForWork(text)) { s.unknownCount = 0; reply(js.told?.includes('field') ? copy.ASK_JOB_FIELD_LIST : copy.ASK_OTHER_FIELD); s.jobSearch = { ...js, told: [...new Set([...js.told ?? [], 'field' as const])] }; return true; }
+      if (grammar.routingIntent(text) === 'job' || asksForWork(text)) {
+        // The question, the list of fields, the list once more; then they know what to write, and nobody asks them for the consent again.
+        if (js.told?.includes('field')) { if (++s.unknownCount < FUNNEL_LIMITS.unknownBeforeSearchHandoff) reply(copy.ASK_JOB_FIELD_LIST); else cardOnItsWay = true; }
+        else { s.unknownCount = 0; reply(copy.ASK_OTHER_FIELD); s.jobSearch = { ...js, told: [...js.told ?? [], 'field'] }; }
+        return true;
+      }
       if (s.askedAgain && fixedAnswer(text)) return true;
       if (asksSomething(text)) return false;
       s.unknownCount = 0;
@@ -1044,8 +1050,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (written) { s.cvParts.push(textPart(s.cvDraft!, 'text')); await runExtraction(false); }
     else { go('awaiting_cv'); reply(stagePrompt()); }
   }
+  /** «مش موافق», «تمام، مش هحلّل بياناتك», «تمام»: that closes it. After a no only their own «موافق» counts, or the «1» of our «1 لو موافق أو 2 لو مش موافق»: 30 of the first 73 who changed their mind wrote just that. */
+  function afterTheirNo(text: string): boolean {
+    if (s.stage !== 'refused' && !s.jobSearch?.declined || grammar.namesTheYes(text) || grammar.menuChoice(text) === 1) return false;
+    if (grammar.isAcknowledgement(text) && !s.askedAgain || s.unknownCount > 0) cardOnItsWay = true; else { s.unknownCount = 1; reply(copy.REFUSED_HINT); }
+    return true;
+  }
   async function grantProcessing(text: string): Promise<void> {
     // Whoever heard the yes, the message itself has the last word. The question goes out again and nothing is recorded.
+    if (afterTheirNo(message?.text ?? text)) return;
     if (grammar.unsaysYes(message?.text ?? text) && !grammar.agreesButNotToSharing(message?.text ?? text)) { s.unknownCount = 0; reply(guided.active() ? privacyDetails() + '\n\n' + stagePrompt() : copy.CONSENT_DETAILS); return; }
     const snapshot = { version: processingVersion(), atMs: now, inboundId: inboundId!, reply: normalizeLoose(theirs(text)).slice(0, 40) };
     if (erasureActive(s)) s.freshStartAtMs = now;
@@ -2867,6 +2880,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     case 'refused':
       if (m.kind === 'text' && (grammar.yesNo(m.text) === 'yes' || grammar.yesNo(m.text) === null && consents(m.text))) {
+        if (afterTheirNo(m.text)) break;
         if (processingReplyIsCurrent()) await grantProcessing(m.text); else toConsent();
       }
       else if (m.kind === 'text' && orderOf(m.text)) await route(orderOf(m.text));
