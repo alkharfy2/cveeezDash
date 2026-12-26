@@ -54,6 +54,8 @@ export const TARIFFS: readonly SanadTariff[] = [
     validFrom: '2026-11-19', checkedOn: '2026-11-19',
     source: 'anthropic.com pricing, DECISIONS.md 2026-11-19',
     kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 5_000, pdfPageTokenBound: 6_000,
+    // platform.claude.com/docs prompt caching, checked 2026-12-26: a cache read costs a tenth of the input price.
+    cachedInMicroUsdPerMTok: 10_000,
     // Official Anthropic pricing (checked in the 2026-12-05 audit): prompts above 100K input tokens
     // bill at $0.50 / $2.50 per MTok — 5x the base tier. Previously this tier was not represented,
     // so a long-context call would have been reserved/settled at one fifth of its real cost.

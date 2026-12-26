@@ -11,10 +11,16 @@ import { DEFAULT_DAILY_CONFIG } from '../daily/config';
 import { stripInvisibleMarks } from '@/lib/funnel/arabic';
 import { businessWeekday, businessYmd, formatBusinessTime } from '@/lib/tz';
 
-export const ROUTING_QUESTION = 'أهلاً بيك 👋 أنا سند من CVeeez. أساعدك في إيه؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
+export const ROUTING_ASK = 'أساعدك في إيه؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
+export const ROUTING_QUESTION = `أهلاً بيك 👋 أنا سند من CVeeez. ${ROUTING_ASK}`;
 export const ROUTING_REASK = 'ابعت 1 للبحث عن شغل، أو 2 لعمل CV.';
 export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const HELLO = 'أهلاً بيك 👋 أنا سند من CVeeez.';
+/** #176, the owner's words: said once, in the first message, to everybody whose messages a model reads. */
+export const AI_NOTICE = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+/** The first message as it is without that line. */
+export const withoutAiNotice = (text: string): string => text.replace(`\n${AI_NOTICE}\n`, '');
+export const isRoutingQuestion = (text: string): boolean => [ROUTING_QUESTION, `${HELLO}\n${ROUTING_ASK}`].includes(withoutAiNotice(text));
 /** Campaign 2026-12-22: 289 customers, 109 reached a question they could answer. One digit answers this one. The order
  * is job-search.ts MENU_FIELDS. */
 const NUMBERED_FIELDS = [
@@ -53,7 +59,7 @@ export const ASK_ENGINEERING = `هندسة إيه بالظبط (${ENGINEERING_KI
 export const LATE_REPLY = 'معلش اتأخرنا عليك 🙏';
 /** A bare field/city question, with or without the greeting and the privacy line (gateway dispatch: never twice in a burst). */
 export const isSearchPrompt = (text: string): boolean => {
-  const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace(SEARCH_PRIVACY + '\n\n', '');
+  const bare = withoutAiNotice(text).replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace(SEARCH_PRIVACY + '\n\n', '');
   return [ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE].includes(bare);
 };
 /** The longer second question. In a burst every message before it asks for the same list. */

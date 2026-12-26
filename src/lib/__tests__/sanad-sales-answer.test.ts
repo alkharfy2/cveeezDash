@@ -50,6 +50,20 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
     'الـ250 جنيه دي مش كل شهر.', 'تقدر تدوّر لوحدك مجانًا، والفرق إن سند بيوفّر وقتك.', 'خد وقتك وفكّر، وده موقعنا cveeez.net لو حابب تطمّن.', 'الفرص في أسيوط محدودة، وأغلبها في القاهرة والجيزة.', 'هرد عليك في أي سؤال عن الاشتراك.',
     'ترددك في الاشتراك مفهوم.', 'بيانات التواصل على موقعنا cveeez.net.', 'أقل مدة أسبوع بـ250 جنيه، والقرار يرجعلك تمامًا.', 'أي حد بيطلب فلوس ويقولك وظيفة مضمونة بيكون نصب، وسند مش بيبيع شغل.', 'معنديش رقم للي اشتغلوا، لأن التعيين قرار الشركات.',
     'لأن أي حد بيطلب فلوس مقابل تعيين مضمون ده نصب.', 'التعيين مش مضمون ومفيش حد يقدر يضمنه.', 'أي حد بيطلب فلوس مقابل وظيفة يبقى نصب.', 'شهر بـ900 جنيه لو حابب مدة أطول، أو أسبوع بـ250.', 'اكتب «شغل مبيعات في طنطا» وأدوّرلك فيها مجانًا دلوقتي.']) assert.equal(safeAnswer(honest, input), honest, honest);
+  // #176: before the offer the search and the check are the free part, their own hours may be repeated, and no use of their data is called the only one.
+  const at = (step: SalesQuestion['step'], question = 'هو الموضوع ده بفلوس؟') => ({ ...input, step, question });
+  for (const step of ['search', 'jobs', 'consent'] as const) for (const free of ['البحث مجاني، ومش هتدفع حاجة دلوقتي.', 'التحليل ده بيتعمل مجانًا قبل أي اشتراك.']) {
+    assert.equal(safeAnswer(free, at(step)), free, free); assert.equal(safeAnswer(free, at('offer')), null, `only before the offer: ${free}`);
+  }
+  assert.equal(safeAnswer('البحث كل يوم مجانًا مع الاشتراك.', at('search')), null, 'the daily search is paid at every step');
+  const early = 'فاهمك، لازم ترجعي قبل الساعة 4 عشان الأولاد.'; assert.equal(safeAnswer(early, at('jobs', 'لازم ارجع قبل ٤ عشان العيال')), early); assert.equal(safeAnswer(early, at('jobs', 'معايا عيال')), null);
+  const theirCv = 'الـCV بيتكتب من خبرتك الحقيقية بس، وانت بتراجعه.'; assert.equal(safeAnswer(theirCv, at('search')), theirCv);
+  const only = 'بياناتك بنستخدمها بس عشان نفحص الـCV بتاعك.'; assert.equal(safeAnswer(only, at('consent')), null, 'the companies are a use too');
+  // The search does not follow hours, and the open question stands right under the answer.
+  for (const claim of ['وده مهم عشان نختار شغل يناسب وقتك.', 'هدوّرلك على حاجة مناسبة لمواعيدك.', 'هنعرض عليكي وظايف على قد ظروفك.', 'وده اللي هيخلي البحث يركز على الوظايف اللي تقدري تبدي فيها.', 'سند بيعرض عليكي الوظايف اللي فيها التفاصيل دي واضحة.']) assert.equal(safeAnswer(`فاهمك. ${claim}`, at('search', 'لازم ارجع بدري')), null, claim);
+  assert.equal(safeAnswer('فهمت إن ظروفك صعبة. اكتبي المجال والمحافظة اللي تحبيهم، وأنا هدوّرلك.', at('search', 'ظروفي صعبة')), 'فهمت إن ظروفك صعبة.');
+  for (const fine of ['تقدر تبعت فويس عادي، بسمعه وبفهمه.', 'المواعيد بتتكتب في كل إعلان لو الشركة قالتها.', 'لو مش عايز كده، اكتب «مش عايز ذكاء اصطناعي».']) assert.equal(safeAnswer(fine, at('search')), fine, fine);
+
   for (const [why, bad] of [
     ['a price nobody set', 'ممكن تبدأ بـ199 جنيه بس.'], ['a phone', 'كلّمنا على 01012345678 وهنساعدك.'], ['a link', 'ادخل على example.com وسجّل بياناتك.'],
     ['a promise', 'متقلقش هتشتغل خلال أسبوع أكيد.'], ['a guarantee', 'الشغل مضمون معانا إن شاء الله.'], ['a discount', 'هعملك خصم حلو لو اشتركت دلوقتي.'],

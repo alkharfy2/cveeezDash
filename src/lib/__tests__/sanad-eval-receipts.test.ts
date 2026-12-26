@@ -65,4 +65,22 @@ const HOW = 'Run the questions on the real model, then commit the receipt with t
     assert.deepEqual(Object.entries(sales.readReceipts(path).runs).map(([id, r]) => [id, r.ok]), [['a', 44], ['b', 43]], 'one provider does not erase the other');
   } finally { rmSync(dir, { recursive: true, force: true }); }
   console.log('✓ only a passing run of one provider leaves a receipt');
+
+  // #176: what Claude does with a message before anybody agreed has an exam and a receipt of its own.
+  const reader = await import('../../../scripts/sanad-evals/read-turn-eval.mjs');
+  const exam = reader.loadCases(), all = [...exam.messages, ...exam.answers], hash = (await reader.promptFingerprint(exam)).promptHash, run = reader.readReceipts().runs.anthropic;
+  const AGAIN = `${HOW}anthropic --eval read-turn`;
+  assert.ok(run, `no eval receipt for the reader. ${AGAIN}`); assert.equal(run.promptHash, hash, `the reader's prompt, the early answers or their exam changed after the last run. ${AGAIN}`);
+  assert.ok(run.total === all.length && run.ok / run.total >= reader.PASS_RATE, 'the receipt of the reader does not reach the pass rate');
+  assert.equal(new Set(all.map(c => c.id)).size, all.length); assert.ok(exam.messages.length >= 80 && all.filter(c => c.critical).length >= 35);
+  assert.ok(!all.some(c => /\d{7}/u.test('msg' in c ? c.msg : c.q)), 'no customer number in a public repository');
+  assert.notEqual((await reader.promptFingerprint({ ...exam, answers: exam.answers.slice(1) })).promptHash, hash);
+  const told = (caseId: string) => exam.messages.find(c => c.id === caseId)!;
+  assert.equal(reader.gradeReading(told('small-town'), { act: 'tell', asks: false, place: 'gharbia' }).verdict, 'ok');
+  assert.equal(reader.gradeReading(told('small-town'), { act: 'tell', asks: false }).verdict, 'off'); assert.equal(reader.gradeReading(told('refused-place'), { act: 'search', asks: false, place: 'cairo' }).verdict, 'wrong', 'critical');
+  assert.equal(reader.gradeReading(told('age-only'), { act: 'tell', asks: false, age: 29, years: 29 }).verdict, 'off', 'a value where the message says none'); assert.equal(reader.gradeReading(told('human'), { act: 'ask', asks: true }).verdict, 'wrong');
+  assert.equal(reader.gradeReading(told('human'), null).verdict, 'down');
+  const unread = await reader.evaluate([fake('fake', { act: 'unclear', asks: false })], exam); assert.equal(unread.passed, false); assert.equal(unread.receipt, null);
+  await assert.rejects(reader.evaluate([fake('a', {}), fake('b', {})], exam), /one provider/);
+  console.log('✓ the reader in the code is the reader that passed');
 })().catch(err => { console.error(err); process.exit(1); });

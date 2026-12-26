@@ -144,7 +144,7 @@ export function geminiPaidProvider({ apiKey, model, baseUrl = 'https://generativ
         },
       };
       const nowMs = Date.now();
-      const shared = req.cacheSystem ? promptCache([apiKey, api, model], systemText, nowMs) : undefined;
+      const shared = req.cacheSystem === true ? promptCache([apiKey, api, model], systemText, nowMs) : undefined;
       let cachedName = shared && isLive(shared.cache, nowMs) && nowMs >= shared.cache.pausedUntilMs ? shared.cache.name : undefined;
       let answer: GeminiResponse;
       if (shared && cachedName !== undefined) {

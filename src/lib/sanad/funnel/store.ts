@@ -77,17 +77,18 @@ export function initialConversation(input: {
   convId: string; transport: TransportId; numberHash: string; nowMs: number; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
   gateway?: { conversationId: string; session: string };
-  style?: FunnelState['style'];
+  style?: FunnelState['style']; reads?: FunnelState['reads'];
 }): Conversation {
   return {
     transport: input.transport, numberHash: input.numberHash, subjectId: newSubjectId(), revokedSubjects: [],
-    state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic, style: input.style }), lease: null, seq: 0,
+    state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic, style: input.style, reads: input.reads }), lease: null, seq: 0,
     createdAtMs: input.nowMs, updatedAtMs: input.nowMs, purge: null,
     ...(input.transport === 'sim' && input.sim ? { sim: { ...input.sim, moderatorActive: true } } : {}),
     ...(input.gateway ? { gateway: input.gateway } : {}),
   };
 }
-/** `{ share: 0.5 }`: the part of the new customers who get the guided chat (#171). Missing: nobody, and no style is recorded. */
+/** `{ share: 0.5, reads: true }`: the part of the new customers who get the guided chat (#171), and whether a model reads what the new ones write (#176).
+ * Missing: nobody, and no style recorded. */
 export const SANAD_CHAT_CONFIG_DOC = 'sanad_config/chat';
 /** Drawn from the conversation's own id, so a retry of the first message lands on the same side. */
 export function chatStyle(convId: string, share: unknown): FunnelState['style'] {
@@ -95,16 +96,17 @@ export function chatStyle(convId: string, share: unknown): FunnelState['style'] 
   return createHash('sha256').update(`chat-style:${convId}`).digest().readUInt32BE(0) / 2 ** 32 < share ? 'guided' : 'classic';
 }
 /** Every path that opens a customer's conversation draws here, or that customer has no style: the first message opens it at the gateway, before the funnel. */
-export async function drawChatStyle(db: Firestore, tx: Transaction, convId: string): Promise<FunnelState['style']> {
-  return chatStyle(convId, (await tx.get(db.doc(SANAD_CHAT_CONFIG_DOC))).data()?.share);
+export async function drawChat(db: Firestore, tx: Transaction, convId: string): Promise<Pick<FunnelState, 'style' | 'reads'>> {
+  const config = (await tx.get(db.doc(SANAD_CHAT_CONFIG_DOC))).data(), style = chatStyle(convId, config?.share);
+  return { ...(style ? { style } : {}), ...(config?.reads === true ? { reads: true } : {}) };
 }
 export async function ensureConversation(db: Firestore, input: Parameters<typeof initialConversation>[0]): Promise<Conversation> {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if (snap.exists) return storedConversation(snap.data())!;
-    const style = input.style ?? (input.transport === 'gateway' ? await drawChatStyle(db, tx, input.convId) : undefined);
-    const doc = initialConversation({ ...input, style });
+    const drawn = input.transport === 'gateway' ? await drawChat(db, tx, input.convId) : {};
+    const doc = initialConversation({ ...drawn, ...input, style: input.style ?? drawn.style });
     tx.create(ref, doc); return doc;
   });
 }

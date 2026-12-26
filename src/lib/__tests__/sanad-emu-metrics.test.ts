@@ -198,14 +198,17 @@ async function main() {
     assert.deepEqual(await loadChatCompare(db, 'live'), { truncated: false, styles: [{ style: 'guided', customers: 2, jobs: 1, toPay: 1, paid: 1 }, { style: 'classic', customers: 1, jobs: 1, toPay: 0, paid: 0 }] });
     // Its switch: nobody until an admin says so, each change with who made it, and the next new customer is drawn from it.
     assert.equal((await readChatConfig(db)).share, 0);
-    for (const bad of [null, {}, { share: 2 }, { share: -1 }, { share: '1' }, { share: 1, extra: true }]) assert.deepEqual(await saveChatConfig(db, bad, { by: 'admin1', nowMs }), { ok: false });
-    assert.deepEqual(await saveChatConfig(db, { share: 1 }, { by: 'admin1', nowMs }), { ok: true, config: { share: 1, updatedBy: 'admin1', updatedAtMs: nowMs } });
+    for (const bad of [null, {}, { share: 2 }, { share: -1 }, { share: '1' }, { share: 1, extra: true }, { reads: 'yes' }]) assert.deepEqual(await saveChatConfig(db, bad, { by: 'admin1', nowMs }), { ok: false });
+    assert.deepEqual(await saveChatConfig(db, { share: 1 }, { by: 'admin1', nowMs }), { ok: true, config: { share: 1, reads: false, updatedBy: 'admin1', updatedAtMs: nowMs } });
     const audits = await db.collection('sanad_config_audit').where('doc', '==', 'chat').get();
     assert.deepEqual(audits.docs.map(d => [d.data().by, d.data().before.share, d.data().after.share]), [['admin1', 0, 1]]);
     const fresh = (convId: string) => ensureConversation(db, { convId, numberHash: 'h', transport: 'gateway', gateway: { conversationId: convId, session: SESSION }, nowMs } as Parameters<typeof ensureConversation>[1]);
     assert.equal((await fresh('n1')).state.style, 'guided');
+    // #176: the reading has its own switch, and neither touches the other. Whoever started without it was never told, so it does not begin in the middle.
+    assert.deepEqual(await saveChatConfig(db, { reads: true }, { by: 'admin1', nowMs }), { ok: true, config: { share: 1, reads: true, updatedBy: 'admin1', updatedAtMs: nowMs } });
+    assert.deepEqual([(await fresh('n3')).state.style, (await fresh('n3')).state.reads, (await fresh('n1')).state.reads], ['guided', true, undefined]);
     await saveChatConfig(db, { share: 0 }, { by: 'admin1', nowMs });
-    assert.equal((await fresh('n2')).state.style, 'classic'); assert.equal((await fresh('n1')).state.style, 'guided', 'who started keeps their style');
+    assert.deepEqual([(await fresh('n2')).state.style, (await fresh('n2')).state.reads], ['classic', true]); assert.equal((await fresh('n1')).state.style, 'guided', 'who started keeps their style');
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
   } finally { mock.restoreAll(); await deleteApp(app); }
 }

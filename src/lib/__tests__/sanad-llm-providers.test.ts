@@ -260,6 +260,13 @@ async function main() {
       ...req.images!.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.base64 } })),
       { type: 'text', text: req.user },
     ] }]);
+    // #176: the shared rules are cached at Claude. Its bill leaves the cached part out of `input_tokens`; ours counts the whole prompt, and a write as a quarter more.
+    for (const cacheSystem of [true, 'claude'] as const) {
+      respond({ content: [{ type: 'tool_use', name: 'emit', input: { a: 7 } }], usage: { input_tokens: 40, output_tokens: 9, cache_read_input_tokens: cacheSystem === true ? 0 : 4_200, cache_creation_input_tokens: cacheSystem === true ? 4_201 : 0 } });
+      const cached = await provider.structured({ ...req, cacheSystem });
+      assert.deepEqual(JSON.parse(requests[requests.length - 1].body).system, [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }]);
+      assert.deepEqual(cached?.usage, { provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: cacheSystem === true ? 4_241 : 4_240, outputTokens: 9, ...(cacheSystem === true ? { cacheWriteTokens: 1_051 } : { cachedInputTokens: 4_200 }) });
+    }
     for (const truncated of [true, false]) {
       respond({ stop_reason: truncated ? 'max_tokens' : 'end_turn', content: truncated ? [{ type: 'tool_use', name: 'emit', input: { a: 1 } }] : [], usage: { input_tokens: 20, output_tokens: 321 } });
       const result = await callStructured([provider], req, env);
@@ -413,6 +420,10 @@ async function main() {
       assert.equal(requests.length, before + 1, 'timeouts abort the single request');
     });
   }
+  await withLoopback(async ({ baseUrl, stall }) => {
+    stall();
+    await assert.rejects(anthropicProvider({ apiKey, baseUrl, timeoutMs: 60_000 }).structured({ ...req, timeoutMs: 250 }), /timeout/, 'a request may give up sooner than its provider');
+  });
   sanadLog.info('test', 'provider contracts, billed empty answers, safe errors, and timeouts passed');
 }
 

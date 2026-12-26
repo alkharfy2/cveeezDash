@@ -658,6 +658,13 @@ const wantsErased = /(?:^| )(?:و|ف)?(?:[اتني]{1,2}(?:مسح|حذف)\S*|(?:
 /** The consent question answered in a sentence: «موافق ان شاء الله», «موافق وعندي خبرة ٥ سنين», «موافق بس معنديش CV» (campaign 2026-12-23: each heard
  * «ابعت 1 لو موافق» again). Only for that question: «موقف» and «مرافق» are its typos there and other words anywhere else. */
 const consentAgain = list('اتفضل · اتفضلي · مفيش مشكله · تمام مفيش مشكله · ماشي مفيش مشكله · معنديش مشكله · معنديش مانع · مفيش مانع · تمام مفيش مانع · قولت موافق · قلت موافق · انا قولت موافق · انا قلت موافق · موافقين · وافقت · انا وافقت · وافقت خلاص · خلاص وافقت · تمام كمل · يلا كمل · يلا نكمل · تمام نكمل · ماشي كمل · اه كمل · ايوه كمل · واحد');
+/** «اه ماشي حللوا», «ايوه يا باشا ابدأ»: a yes in their own words, with others around it that no list has. It counts only where a model heard a plain yes as well (#176). */
+export function ownYes(input: string): boolean {
+  const text = unglued(input).trim(), value = normalizeLoose(text);
+  return value.split(' ').length <= 10 && !negativeMarker.test(text) && !/[?؟]/u.test(text) && !/(?:^| )(?:لا|مش|ولا|بلاش|\S?م\S{2,}ش)(?= |$)/u.test(value)
+    && /^(?:(?:و|طب|طيب|خلاص|تمام|يا \S+) )*(?:اه|اها|ايوه|ايوا|نعم|ماشي|اوك|اوكي|ok|اكيد|طبعا|اتفقنا|موافق\S?|موافقين|حلل\S*|كمل\S*)(?= |$)/u.test(value)
+    && !limits.test(value) && !limitsUse(value) && !aboutTheWork.test(value.replace(/^(?:\S+ ){0,2}?موافق\S* /u, ''));
+}
 export function consentInWords(input: string): boolean {
   const text = unglued(input).trim();
   if (text.length > 400 || negativeMarker.test(text) || /[?؟]/u.test(text) || text.split(/\n+/u).slice(1).some(line => yesNo(line) === 'no')) return false;

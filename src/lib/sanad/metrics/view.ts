@@ -35,7 +35,8 @@ export async function loadModelCompare(db: Firestore, scope: 'live' | 'test') {
     const first = new Map<string, { by: string; atMs: number }>(), models = new Map<string, { customers: Set<string>; answers: number; dropped: number; toPay: Set<string>; paid: Set<string> }>();
     const of = (by: string) => { if (!models.has(by)) models.set(by, { customers: new Set(), answers: 0, dropped: 0, toPay: new Set(), paid: new Set() }); return models.get(by)!; };
     for (const e of inScope(answers)) {
-      if (!e.meta?.by) continue;
+      // Before the consent only Claude may answer (#176): that says nothing about which of the two sells better.
+      if (!e.meta?.by || e.meta.early) continue;
       const by = String(e.meta.by), model = of(by);
       model.answers++; if (e.name === 'ai_rejected') model.dropped++;
       if (!first.has(e.convId)) { first.set(e.convId, { by, atMs: e.atMs }); model.customers.add(e.convId); }

@@ -37,24 +37,30 @@ const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`;
 const amount = (api: string, v: number) => api === 'llm' ? usd(v) : String(v);
 
 const SHARES = [[0, 'مقفول'], [0.5, 'نص العملاء الجداد'], [1, 'كل العملاء الجداد']] as const;
-/** The switch of the guided chat (#171). It draws for new customers only: whoever started keeps the style they started with. */
-function ChatShare() {
-  const [share, setShare] = useState<number | null>(null), [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('busy');
+/** The switches of the guided chat (#171) and of the reading by AI (#176). They count for new customers: whoever started keeps the style they started with. */
+function ChatSettings() {
+  const [config, setConfig] = useState<{ share: number; reads: boolean } | null>(null), [state, setState] = useState<'idle' | 'busy' | 'saved' | 'error'>('busy');
   const call = useCallback(async (init?: { method: 'POST'; body: string }) => {
     setState('busy');
     try {
       const response = await apiFetch('/api/sanad/chat', { cache: 'no-store', ...init, ...(init ? { headers: { 'Content-Type': 'application/json' } } : {}) });
       if (!response.ok) throw new Error();
-      setShare((await response.json()).config.share); setState(init ? 'saved' : 'idle');
+      setConfig((await response.json()).config); setState(init ? 'saved' : 'idle');
     } catch { setState('error'); }
   }, []);
   useEffect(() => { void call(); }, [call]);
   return <div className="space-y-2">
     <p>مين يمشي على الأسلوب الجديد؟</p>
     <div className="flex flex-wrap gap-2" role="group" aria-label="نسبة الأسلوب الجديد">
-      {SHARES.map(([value, label]) => <Button key={value} size="sm" variant={share === value ? 'default' : 'outline'} aria-pressed={share === value} disabled={state === 'busy'}
+      {SHARES.map(([value, label]) => <Button key={value} size="sm" variant={config?.share === value ? 'default' : 'outline'} aria-pressed={config?.share === value} disabled={state === 'busy'}
         onClick={() => void call({ method: 'POST', body: JSON.stringify({ share: value }) })}>{label}</Button>)}
     </div>
+    <p>الذكاء الاصطناعي يقرا رسايل العملاء ويفهمها؟</p>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="قراية الرسايل بالذكاء الاصطناعي">
+      {([[false, 'مقفول'], [true, 'شغال']] as const).map(([value, label]) => <Button key={label} size="sm" variant={config?.reads === value ? 'default' : 'outline'} aria-pressed={config?.reads === value} disabled={state === 'busy'}
+        onClick={() => void call({ method: 'POST', body: JSON.stringify({ reads: value }) })}>{label}</Button>)}
+    </div>
+    <p className="text-xs text-muted-foreground">لما يتفتح بيبدأ مع العملاء الجداد من أول رسالة. لما يتقفل بيقف عند الكل فورًا.</p>
     <p role="status" className={`text-xs ${state === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}>{state === 'error' ? 'التغيير ماتحفظش. حاول تاني.'
       : state === 'saved' ? 'اتحفظ ✅ هيمشي على أي عميل جديد من دلوقتي.' : 'التغيير بيمشي على العملاء الجداد بس. اللي بدأ بأسلوب بيكمّل عليه.'}</p>
   </div>;
@@ -164,7 +170,7 @@ export default function SanadMetricsPage() {
           <p className="text-xs text-muted-foreground">كل عميل بيرد عليه موديل واحد من الأول للآخر، والتقسيم نص ونص. بيعة واحدة ممكن تبقى صدفة؛ الحكم على نسبة اللي وصلوا للدفع لما كل موديل يرد على 100 عميل على الأقل.</p>
         </CardContent></Card>}
         {(scope === 'live' || data.chatCompare?.styles.some(m => m.customers > 0)) && <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>المقارنة بين أسلوبين للمحادثة</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
-          {scope === 'live' && <ChatShare />}
+          {scope === 'live' && <ChatSettings />}
           {data.chatCompare?.styles.some(m => m.customers > 0) ? <>
           <PartialNote truncated={data.chatCompare.truncated} />
           <div className="overflow-x-auto"><table className="w-full text-right">

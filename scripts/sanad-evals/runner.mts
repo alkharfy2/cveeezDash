@@ -52,6 +52,7 @@ export async function runEvaluation(name: string, argv: string[], evaluate: (pro
     log(`Worst-case cost: ${worstCaseUsd === null ? 'UNBOUNDED (missing tariff)' : `USD ${worstCaseUsd.toFixed(6)}`} (${requests.length} calls, every fallback included).`);
     if (!providers.length || worstCaseUsd === null || !requests.length) { log('Refused: no providers, no planned calls, or no bounded tariff.'); return 2; }
     const result = await evaluate(providers);
+    if (!runtime.getProviders) await appModule(await import('../../src/lib/sanad/llm/budgeted.js')).llmBillsBooked();
     const report = { script: name, at: new Date().toISOString(), providers: providers.map(({ id, model }) => ({ id, model })), worstCaseUsd, ...result };
     if (runtime.write) await runtime.write(name, report);
     else {

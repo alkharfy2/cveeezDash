@@ -4,7 +4,7 @@ import { decideReply, SENT_KEPT, type OpenAsk, type SentAsk } from '../funnel/op
 import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 import { planListSent } from '../plans/store';
 import { searchStep } from '../funnel/guided-copy';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
+import { isRoutingQuestion, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -95,7 +95,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
 /** They wrote again and that message is not read yet: a question waits this long for its reply, which may answer it. The message's own worker sends both. */
 const NEWER_MESSAGE_MS = 25_000;
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, PICK_METHOD_AGAIN]);
+const burstPrompts = new Set([CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, PICK_METHOD_AGAIN]);
 /** A reply proves a question was shown only to the person it answered. Entries queued before 2026-12-23 carry no subject: they count while
  * nobody erased anything in this chat. */
 const sameSubject = (entry: SanadOutboxEntry, doc: DocumentData): boolean => entry.subjectId === undefined
@@ -349,14 +349,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               || triggerAtMs > deps.now() || deps.now() - triggerAtMs >= 86_400_000)) reason = 'recovery_stale';
             // Only confirmed sends count. The echo guard is set before transport and may represent a failure.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document
-              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text))
+              && (burstPrompts.has(entry.text) || isRoutingQuestion(entry.text) || isSearchPrompt(entry.text))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
             // The longer list and the offer are only dropped for a message written before the first copy was on their screen: after it, silence would be worse.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchHelp(entry.text) || isOfferQuestion(entry.text) || paymentListOf(entry.text) !== null || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text) && triggerAtMs <= conversation.sanad.lastConfirmedAtMs) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
-              entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'
+              isRoutingQuestion(entry.text) && sanad?.stage && sanad.stage !== 'routing'
               || entry.text === CONSENT_FILE_WAITING && sanad?.stage && sanad.stage !== 'consent'
               || isSearchPrompt(entry.text)
                 && conversation?.lastInboundAt?.toMillis() > triggerAtMs && sanad?.stage !== 'job_search'

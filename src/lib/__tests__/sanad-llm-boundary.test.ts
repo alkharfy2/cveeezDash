@@ -260,7 +260,10 @@ async function main() {
     assert.equal(llmActualMicroUsd({ ...bill, ...nonsense }, oldPrice), null, JSON.stringify(nonsense));
   }
   // Unknown cache prices never make a request cheaper: cached input costs the full rate, and storage keeps the whole reservation.
-  assert.equal(llmActualMicroUsd({ ...bill, cachedInputTokens: 4161 }, haiku), llmActualMicroUsd(bill, haiku));
+  assert.equal(llmActualMicroUsd({ ...bill, cachedInputTokens: 4161 }, { ...haiku, cachedInMicroUsdPerMTok: undefined }), llmActualMicroUsd(bill, haiku));
+  // #176, Claude's cache: a tenth of the price to read, and a quarter more than one reading to write (the provider reports that quarter).
+  const read = { ...bill, inputTokens: 3_000, outputTokens: 100 };
+  assert.equal(llmActualMicroUsd(read, haiku), 350); assert.equal(llmActualMicroUsd({ ...read, cachedInputTokens: 2_500 }, haiku), 125); assert.equal(llmActualMicroUsd({ ...read, cacheWriteTokens: 625 }, haiku), 413);
   assert.equal(llmActualMicroUsd({ ...bill, cacheTokenHours: 1 }, haiku), null);
   // B6: an open-ended rate is treated as expiring checkedOn + 90 days for review warnings, so the
   // warning does eventually fire (Anthropic checked 2026-11-19 → effective expiry 2027-02-17).

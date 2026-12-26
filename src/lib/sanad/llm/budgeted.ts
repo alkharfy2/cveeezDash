@@ -49,6 +49,10 @@ async function settleOrAlert(options: SanadBudgetOptions,
   });
 }
 
+/** Bills still being booked after their answer was returned (`settleLater`). A script waits for them before it exits. */
+const booking = new Set<Promise<void>>();
+export const llmBillsBooked = async (): Promise<void> => { await Promise.all(booking); };
+
 /** Provider HTTP answers that mean the request was refused before any model work (never billed). 402: the prepaid balance is empty
  * (2026-12-23); each such call kept its whole reservation and ate the month's cap for nothing. */
 const UNBILLED_STATUSES = new Set([400, 401, 402, 403, 404, 413, 429]);
@@ -83,7 +87,8 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
         await noteRefusal(options, provider.id, err, nowMs);
         throw err;
       }
-      await settleOrAlert(options, reservation, answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null);
+      const booked = settleOrAlert(options, reservation, answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null);
+      if (req.settleLater) { booking.add(booked); void booked.finally(() => booking.delete(booked)); } else await booked;
       return answer;
     },
   };

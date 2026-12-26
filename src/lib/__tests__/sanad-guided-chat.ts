@@ -5,6 +5,8 @@ import { cairoAt } from '../sanad/alloc/config';
 import * as copy from '../sanad/funnel/copy';
 import type { ExtractedProfile, FunnelInput, FunnelServices, FunnelState, InboundKind, JobSuggestion, StepResult } from '../sanad/funnel/types';
 import type { PaymentMethod } from '../sanad/plans/types';
+import type { Reading, ReaderInput } from '../sanad/funnel/reader';
+import type { SalesAnswer } from '../sanad/funnel/sales-answer';
 
 export const TERMS = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } };
 /** Shape of the owner's account text; the number is invented. */
@@ -18,9 +20,11 @@ export const job = (n: number, over: Partial<JobSuggestion> = {}, ad: NonNullabl
   found: { vacancyId: `v${n}`, track: 'operations', roleId: null, ad: { ...(n === 1 ? { salaryAr: '7000 جنيه', degreeAr: 'متوسط' } : {}), ...ad } }, ...over,
 } as JobSuggestion);
 
-export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string[] | null; profile?: ExtractedProfile; staff?: boolean; claim?: 'used'; terms?: typeof TERMS | null; phone?: string | null }
+export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string[] | null; profile?: ExtractedProfile; staff?: boolean; claim?: 'used'; terms?: typeof TERMS | null; phone?: string | null;
+  /** #176: the classic chat, whether the reading is on, what the reader says of each message, and what the model answers. */
+  style?: FunnelState['style']; reads?: true; reader?: (input: ReaderInput) => Partial<Reading> | null; answer?: (question: string) => string | SalesAnswer | null }
 export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '18:00')) {
-  let state: FunnelState = initialFunnelState({ nowMs: startMs, style: 'guided' }), clock = startMs, id = 0;
+  let state: FunnelState = initialFunnelState({ nowMs: startMs, style: config.style ?? 'guided', reads: config.reads }), clock = startMs, id = 0;
   const calls: { name: string; args: unknown[] }[] = [], events: string[] = [];
   const note = (name: string, ...args: unknown[]): void => { calls.push({ name, args: structuredClone(args) }); };
   const lists = [...config.jobs ?? []];
@@ -47,6 +51,9 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
     gmailCommand: async (...args: unknown[]) => { note('gmailCommand', ...args); return 'https://sanad.test/connect/x'; },
     priceTextAr: async () => null, paymentInstructionsAr: async () => null, profileId: () => 'p1',
     controlQuestionDelivered: async () => true,
+    ...(config.reader ? { readTurn: async (input: ReaderInput, opts: unknown) => { note('readTurn', input, opts); const said = config.reader!(input); return said && { act: 'unclear', asks: said.act === 'ask', ...said }; } } : {}),
+    ...(config.answer ? { answerQuestion: async (...args: unknown[]) => { note('answerQuestion', ...args); const said = config.answer!((args[0] as { question: string }).question);
+      return typeof said === 'string' ? { kind: 'answer', text: said, invite: false } : said; } } : {}),
   } as unknown as FunnelServices;
   async function run(input: FunnelInput, deliver = true): Promise<{ text: string; texts: string[]; result: StepResult }> {
     const result = await step(state, input, services);

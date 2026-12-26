@@ -3,7 +3,7 @@ import { contactEmail, PublicShell, Section } from '../layout-bits';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Privacy policy — Sanad by CVeeez', description: 'How Sanad by CVeeez handles your data and your Google account.' };
-const UPDATED = '2026-12-25';
+const UPDATED = '2026-12-26';
 
 export default function SanadPrivacyPage() {
   const email = contactEmail();
@@ -46,7 +46,12 @@ export default function SanadPrivacyPage() {
           <li>Only a small staff team can access customer data, for support, quality review and, if you agreed, matching you with hiring companies. Staff never see the OAuth token; it is decrypted only by the service for Google API calls. Google API requests use HTTPS.</li>
         </ul>
         <h3 className="font-semibold">Other processors</h3>
-        <p>To read your CV and tailor it, Sanad uses AI providers whose terms forbid training on your data: Anthropic, paid Google Gemini, and Groq for voice notes. They receive CV and job text only, never your Google token or Gmail data.</p>
+        <p>To understand your messages, answer you, read your CV and tailor it, Sanad uses AI providers whose terms forbid training on your data: Anthropic, paid Google Gemini, and Groq for voice notes. They never receive your Google token or Gmail data.</p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li><b>From your first message:</b> Sanad&apos;s first message says that it reads your messages with AI. Anthropic receives the messages you type, the last lines of the chat, and short notes about the job you want. We remove phone numbers, email addresses and links first. The notes and the last lines stay in your Sanad file and are deleted with it.</li>
+          <li><b>After you agree to the analysis:</b> the providers above also receive your messages, your CV, your voice notes and job text.</li>
+          <li><b>Stopping it:</b> tell Sanad «مش عايز ذكاء اصطناعي» on WhatsApp. It stops reading your messages with AI, empties those notes, and keeps answering you with fixed replies.</li>
+        </ul>
         <h3 className="font-semibold">Retention and deletion</h3>
         <ul className="list-disc space-y-1 pl-5">
           <li>Send «افصل الإيميل» on WhatsApp, or remove Sanad at <a className="underline" href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>: we revoke the token at Google and delete the encrypted token and stored Gmail address. If Google or the encryption service is temporarily unavailable, sending stops and revocation is retried before that encrypted copy is deleted. If you remove access directly at Google, the token is deleted when Sanad detects the revocation; the address remains until you disconnect in Sanad or your data is purged.</li>
@@ -76,7 +81,13 @@ export default function SanadPrivacyPage() {
           </li>
           <li>«افصل الإيميل»: بنلغي التصريح عند Google ونمسح الرمز المتشفّر وعنوان Gmail. لو Google أو خدمة التشفير مش متاحين، الإرسال بيقف وبنعيد محاولة الإلغاء قبل مسح النسخة المتشفّرة. لو شلت الصلاحية من Google مباشرة، بنمسح الرمز لما نكتشف الإلغاء؛ العنوان بيفضل لحد الفصل من سند أو مسح بياناتك. «امسح بياناتي»: الوصول بيقف فوراً ومحتوى بياناتك بيتحذف من الأنظمة الحية خلال 30 يوم. بصمات الحساب والعنوان وإثبات الربط التشغيلي بتفضل. سجل كل إرسال (معرّفات الطلب والمالك، نطاق المستلم، الحالة والأوقات ومعرّف رسالة Gmail) وسجلات التقديم بتفضل للإثبات التشغيلي والمحاسبة من غير CV أو نص الإيميل ومن غير انتهاء تلقائي. النسخ الاحتياطية بتنتهي خلال 30 يوم بعد الحذف من الأنظمة الحية (بحد أقصى 60 يوم بعد طلب المسح). لو ما اشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.</li>
           <li>الرمز متشفّر بـ AES-256-GCM ومفتاحه متشفّر بـ Google Cloud KMS وكل فك تشفير بيتسجل. طلبات Google عبر HTTPS. الموظفين مش بيشوفوا الرمز. البيانات في Google Cloud Firestore والملفات في Cloudflare R2 خاص بروابط مؤقتة؛ فريق صغير عنده وصول لدعم العملاء ومراجعة الجودة، ولو وافقت، لترشيحك لشركات بتوظّف.</li>
-          <li>لتفصيل الـ CV بنستخدم Anthropic وGoogle Gemini المدفوع وGroq للملاحظات الصوتية بشروط تمنع التدريب على بياناتك؛ بياخدوا نص الـ CV والوظيفة فقط، من غير رمز Google أو بيانات Gmail.</li>
+          <li>عشان نفهم رسايلك ونرد عليك ونقرا الـ CV ونفصّله بنستخدم Anthropic وGoogle Gemini المدفوع وGroq للملاحظات الصوتية بشروط تمنع التدريب على بياناتك، ومش بياخدوا رمز Google أو بيانات Gmail.
+            <ul className="list-disc space-y-1 pr-5">
+              <li>من أول رسالة: سند بيقولك في أول رسالة إنه بيقرا رسايلك بالذكاء الاصطناعي. Anthropic بتاخد الرسايل اللي بتكتبها وآخر سطور المحادثة وملاحظات قصيرة عن الشغل اللي عايزه، بعد ما نشيل منها أرقام التليفونات والإيميلات واللينكات. الملاحظات والسطور دي بتفضل في ملفك عند سند وبتتمسح معاه.</li>
+              <li>بعد ما توافق على التحليل: المزوّدين دول بياخدوا كمان رسايلك والـ CV والملاحظات الصوتية ونص الوظيفة.</li>
+              <li>عايز توقفها؟ اكتب لسند «مش عايز ذكاء اصطناعي»: مش هيقرا رسايلك بالذكاء الاصطناعي، وهيمسح الملاحظات دي، وهيكمّل معاك بردود جاهزة.</li>
+            </ul>
+          </li>
           <li>استخدام سند ونقل المعلومات الواردة من Google APIs ملتزم بسياسة بيانات مستخدمي خدمات Google API، بما فيها متطلبات Limited Use.</li>
           <li>الإيميلات اللي اتبعتت بتفضل في «المرسل» عندك.</li>
         </ul>

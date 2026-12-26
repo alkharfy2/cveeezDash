@@ -34,12 +34,16 @@ export interface BudgetCaps {
    * entry is bounded only by the total; a reservation that names a capped provider is also checked
    * against that provider's own reserved+spent. */
   providerCaps?: Record<string, number>;
+  /** Optional ceilings per task (the request's label) on its settled spend, so one cheap task that runs on every message cannot eat the balance the others need. */
+  taskCaps?: Record<string, number>;
 }
 
 export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
   // DECISIONS #154: the owner raised Gemini to the whole $30 of #14; everything together still stops there. Anthropic stays at its prepaid $5.
   llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1,
-    providerCaps: { anthropic: 5_000_000, 'gemini-paid': 30_000_000 } }, // 30 USD, 10 USD for previews
+    providerCaps: { anthropic: 5_000_000, 'gemini-paid': 30_000_000 },
+    // DECISIONS #176: reading the messages stops here, and the rules read them again until the month ends.
+    taskCaps: { 'sanad.read-turn': 3_500_000 } }, // 30 USD, 10 USD for previews
   jsearch: { total: 200, freePool: DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests, anchorDay: 21 }, // free plan; 30% for previews
   serpapi: { total: 250, freePool: 75, anchorDay: 1 },
   apify: { total: 0, freePool: 0, anchorDay: 28 }, // off by default; B8 supplies its explicit owner cap
@@ -54,13 +58,13 @@ export interface LedgerState {
   freeUsed: number;
   /** Per-provider reserved/spent, present only once a provider-capped reservation has been made. */
   providers?: Record<string, { reserved: number; spent: number }>;
-  /** Settled spend and calls per task (the request's label), for the cost page. It never decides a reservation. */
+  /** Settled spend and calls per task (the request's label), for the cost page and `taskCaps`. */
   tasks?: Record<string, { calls: number; spent: number }>;
 }
 
 export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
 
-export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'provider_cap' | 'api_off' | 'store_error';
+export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'provider_cap' | 'task_cap' | 'api_off' | 'store_error';
 
 export interface ReserveDecision {
   ok: boolean;
@@ -72,7 +76,7 @@ export interface ReserveDecision {
 }
 
 /** Pure rule — tested without Firestore. */
-export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps, provider?: string): ReserveDecision {
+export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps, provider?: string, task?: string): ReserveDecision {
   if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
   if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount', crossed: [] };
   if (caps.total <= 0) return { ok: false, reason: 'api_off', crossed: [] };
@@ -82,6 +86,8 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
   const providerCap = provider !== undefined ? caps.providerCaps?.[provider] : undefined;
   const providerUsed = provider !== undefined ? (state.providers?.[provider]?.reserved ?? 0) + (state.providers?.[provider]?.spent ?? 0) : 0;
   if (providerCap !== undefined && providerUsed + amount > providerCap) return { ok: false, reason: 'provider_cap', crossed: [] };
+  const taskCap = task !== undefined ? caps.taskCaps?.[task] : undefined;
+  if (taskCap !== undefined && (state.tasks?.[task!]?.spent ?? 0) + amount > taskCap) return { ok: false, reason: 'task_cap', crossed: [] };
   const next: LedgerState = {
     reserved: state.reserved + amount,
     spent: state.spent,
@@ -102,7 +108,7 @@ function validCaps(caps: BudgetCaps): boolean {
   return Number.isSafeInteger(caps.total) && caps.total >= 0
     && Number.isSafeInteger(caps.freePool) && caps.freePool >= 0 && caps.freePool <= caps.total
     && Number.isInteger(caps.anchorDay) && caps.anchorDay >= 1 && caps.anchorDay <= 28
-    && (caps.providerCaps === undefined || Object.values(caps.providerCaps).every((v) => Number.isSafeInteger(v) && v >= 0));
+    && [caps.providerCaps, caps.taskCaps].every(group => group === undefined || Object.values(group).every((v) => Number.isSafeInteger(v) && v >= 0));
 }
 
 /**
@@ -227,7 +233,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
-      const decision = evaluateReserve(state, req.amount, req.pool, caps, req.provider);
+      const decision = evaluateReserve(state, req.amount, req.pool, caps, req.provider, req.task);
       if (!decision.ok || !decision.next) return { ...decision, period };
       tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool,
         providerCaps: caps.providerCaps ?? {}, updatedAt: new Date() }, { merge: true });
@@ -242,7 +248,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
     });
     for (const threshold of result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold, usedShare: result.usedShare });
     if (!result.ok) await alertBudget({ db, ...req.alertDeps }, { api: req.api, period, reason: result.reason,
-      ...(result.reason === 'provider_cap' ? { cap: req.provider } : {}) });
+      ...(result.reason === 'provider_cap' ? { cap: req.provider } : result.reason === 'task_cap' ? { cap: req.task } : {}) });
     for (const crossing of result.opsCrossed ?? []) await alertBudget({ db, ...req.alertDeps }, { api: req.api, period, ...crossing });
     const { opsCrossed: _, ...decision } = result;
     return decision;

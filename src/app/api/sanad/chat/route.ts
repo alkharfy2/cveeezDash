@@ -12,7 +12,7 @@ function failure() {
   return NextResponse.json({ error: 'chat_failed' }, { status: 500 });
 }
 
-/** The share of new customers on the guided chat (#171). */
+/** The share of new customers on the guided chat (#171), and the switch of the reading (#176). */
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
