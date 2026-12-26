@@ -8,7 +8,7 @@ import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, saidGender, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import { createGuided } from './guided';
-import { isQuestion } from './guided-hear';
+import { asksSomething, isQuestion } from './guided-hear';
 import { forWomanAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
@@ -255,7 +255,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     switch (s.stage) {
       case 'new': case 'routing': return copy.ROUTING_QUESTION;
       case 'job_search':
-        if (s.jobSearch?.offeredFor) return copy.CONSENT_NOTICE;
+        if (s.jobSearch?.offeredFor) return askedEnough() ? copy.REFUSED_HINT : copy.CONSENT_NOTICE;
         if (s.jobSearch?.field || s.jobSearch?.any || s.jobSearch?.remoteOnly) return copy.ASK_JOB_PLACE;
         if (s.jobSearch?.place) return copy.ASK_JOB_FIELD;
         return copy.ASK_JOB_SEARCH;
@@ -278,6 +278,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** The first question is short and open; whoever did not answer it gets the numbered list, never the same words (the second copy is dropped
    * as a duplicate within a minute, and they would hear nothing). */
+  /** They said no under this list and were asked once more: from here the question itself is not repeated. */
+  const askedEnough = (): boolean => s.stage === 'job_search' && !!s.jobSearch?.declined && !!s.askedAgain;
   const askAgain = (): string => { const ask = stagePrompt(); return ask === copy.ASK_JOB_SEARCH ? copy.JOB_SEARCH_HELP : ask; };
   /** A lone city on the card («المنوفيه») is the missing detail, not a menu word. */
   const cityAlone = (text: string): boolean => !normalizeLoose(text).trim().includes(' ') && !!searchChoices(text).place;
@@ -434,11 +436,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (used.count >= FUNNEL_LIMITS.maxAiAnswersPerDay) return null;
     const p = s.profile, roles = (p?.roleIds ?? []).map(id => ROLE_LABEL_AR[id]);
     const track = p?.track ?? s.wantedField?.track ?? s.jobSearch?.field?.track ?? null;
-    const customer = read && !p ? fileLines(s) : [roles.length ? `المجال: ${roles.join('، ')}` : track && `المجال: ${SANAD_TRACK_LABEL_AR[track]}`, p?.cityText && `المدينة: ${p.cityText}`, p?.years && `الخبرة: ${p.years} سنة`,
+    const situation = [step === 'offer' && s.payment?.awaitingReceipt && (s.payment.choosing ? 'وصلته قايمة طرق الدفع في الشات ولسه ما اختارش منها' : 'طرق الدفع وصلته قبل كده في الشات'),
+      step === 'offer' && declined() && copy.SAID_NO_FACT];
+    const customer = (read && !p ? [...fileLines(s), ...situation] : [roles.length ? `المجال: ${roles.join('، ')}` : track && `المجال: ${SANAD_TRACK_LABEL_AR[track]}`, p?.cityText && `المدينة: ${p.cityText}`, p?.years && `الخبرة: ${p.years} سنة`,
       p?.gender && (p.gender === 'female' ? 'female' : 'male'),
-      step === 'offer' && s.payment?.awaitingReceipt && (s.payment.choosing ? 'وصلته قايمة طرق الدفع في الشات ولسه ما اختارش منها' : 'طرق الدفع وصلته قبل كده في الشات'),
-      step === 'offer' && declined() && copy.SAID_NO_FACT,
-      s.avoid && `قال إنه مش عايز: ${[...(s.avoid.tracks ?? []).map(id => SANAD_TRACK_LABEL_AR[id]), ...(s.avoid.roleIds ?? []).map(id => ROLE_LABEL_AR[id]), ...(s.avoid.english ? ['شغل بالإنجليزي'] : [])].join('، ')}`, ...(s.file?.notes ?? [])].filter((line): line is string => !!line);
+      ...situation,
+      s.avoid && `قال إنه مش عايز: ${[...(s.avoid.tracks ?? []).map(id => SANAD_TRACK_LABEL_AR[id]), ...(s.avoid.roleIds ?? []).map(id => ROLE_LABEL_AR[id]), ...(s.avoid.english ? ['شغل بالإنجليزي'] : [])].join('، ')}`, ...(s.file?.notes ?? [])]).filter((line): line is string => !!line);
     const early = !s.consent, talk = (s.salesTalk ?? []).map(({ q, a }) => ({ q, a }));
     // Counted before the call and asked once per message: a rejected wording costs the same as a sent one.
     askedAi = true; s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
@@ -616,7 +619,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function runSearch(hello = ''): Promise<void> {
     const js = s.jobSearch!, query = searchQuery(js)!, offeredBefore = !!js.offeredFor;
     const items = await service('suggestJobs', () => services.suggestJobs?.(query) ?? null, null);
-    delete js.offeredFor; delete js.retry; delete js.remoteNone; delete js.told; delete js.unseen; delete js.onlyFor; delete js.declined;
+    delete js.offeredFor; delete js.retry; delete js.remoteNone; delete js.told; delete js.unseen; delete js.onlyFor; delete js.declined; delete s.askedAgain;
     if (!items) { js.retry = true; reply(hello + copy.SEARCH_UNAVAILABLE); return; }
     event('jobs_listed', { field: query.any ? 'any' : query.field.track, count: items.length, remote: !!query.remoteOnly, elsewhere: !!items[0]?.elsewhere });
     const list = hello + copy.jobSuggestionsAr(items, { remoteOnly: query.remoteOnly, any: query.any });
@@ -673,7 +676,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused', reply: value.slice(0, 40), inboundId: inboundId!, atMs: now });
         event('consent_refused');
       }
+      // «مش هحلّل بياناتك» is said here, so it holds from here, delivered notice or not.
       if (s.jobSearch) s.jobSearch.declined = true;
+      s.noReading = true; s.file = null;
       reply(copy.SEARCH_CONSENT_REFUSED); return;
     }
     const choices: SearchChoices = jobPost ? {} : searchChoices(picked ? picked.rest : text);
@@ -700,7 +705,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «كنت شغال أمن في مول» after they chose a field is their history, not a new request.
     // «ابعت 1 لو موافق أو 2 لو مش موافق» three times under a name and a degree, after «مش موافق»: the whole question once more, then only a new search or a question gets a reply.
     const saidNo = (): boolean => {
-      if (!offered || !js.declined || isQuestion(text)) return false;
+      if (!offered || !js.declined || asksSomething(text)) return false;
       s.unknownCount = 0;
       if (s.askedAgain) cardOnItsWay = true; else { s.askedAgain = true; reply(copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE); }
       return true;
@@ -750,7 +755,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const ask = js.place && !/(?:^| )\S{0,2}محافظتي(?: |$)/u.test(value) ? copy.CITY_LEVEL + '\n\n' + copy.CONSENT_REASK : offered || js.field || js.any ? copy.ASK_JOB_PLACE : stagePrompt();
         await once('near', ask, ask === copy.ASK_JOB_PLACE ? copy.ASK_JOB_PLACE_HELP : copy.ASK_JOB_PLACE); return;
       }
-      if (saidNo()) return;
+      if (!asksWhatIsAvailable(text) && saidNo()) return;
       if (!jobPost && grammar.waits(text)) { await once('wait', offered && processingReplyIsCurrent() ? copy.CONSENT_REASK : next, next); return; }
       if (!jobPost && asksWhatIsAvailable(text)) { s.unknownCount = 0; reply(offered ? copy.SAME_SEARCH + '\n\n' + consentAsk() : next); return; }
       // Age, years or a salary wish is an answer to a later question, not a misunderstanding.
@@ -1053,7 +1058,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
   /** The whole notice once: while it is the question on their screen it is asked again in one line (a customer got it under every reply, Dec 25). */
-  const consentAsk = (): string => processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE;
+  const consentAsk = (): string => askedEnough() ? copy.REFUSED_HINT : processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE;
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
@@ -2074,7 +2079,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // In the search «2» is a menu number or the answer to the consent question, and a plain «لا» there answers that question.
     const searchAnswer = s.stage === 'job_search' && (/^[2٢۲]/u.test(text.trim()) || !!s.jobSearch?.offeredFor && (grammar.yesNo(text) === 'no' || grammar.leaves(text)));
     // «لما تلاقى شغل قريب أبقى احدد البيانات» got «بالتوفيق» and lost its search (Dec 26): who will think about it has refused nothing.
-    if (!entitled() && !searchAnswer && s.stage === 'job_search' && grammar.holdsBack(text) === 'later') { s.unknownCount = 0; reply(copy.LATER); return true; }
+    if (!entitled() && !searchAnswer && s.stage === 'job_search' && grammar.holdsBack(text) === 'later' && !describesWork(text)) { s.unknownCount = 0; reply(copy.LATER); return true; }
     if (!entitled() && !searchAnswer && (s.stage === 'paywall' || s.stage === 'job_search') && grammar.declinesOffer(text)) {
       if (s.stage === 'paywall') { closeOffer(text, copy.OFFER_GOODBYE); return true; }
       s.awaiting = null; s.unknownCount = 0;
@@ -2437,7 +2442,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
       if (s.stage === 'active') s.activeHelpAtMs = now;
       // They said no and were asked once more: the answer goes out without the question.
-      if (line && s.stage === 'job_search' && s.jobSearch?.declined && s.askedAgain) return say(line);
+      if (line && askedEnough()) return say(line);
       // The full consent notice is already right above: only its two choices again.
       const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line && !listed ? stagePrompt() : askAgain();
       return say([line, prompt].filter(Boolean).join(gap));
@@ -2481,7 +2486,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'paywall') await offerTerms();
       return contextual(privacyDetails(), '\n\n');
     }
-    if (shortCommand && consentAsked && grammar.agreesToWhat(text)) return say(copy.CONSENT_DETAILS);
+    // The guided chat has its own words for it: under «1 موافق 2 مش موافق» its next «2» would be a way to give the data.
+    if (shortCommand && consentAsked && !guided.owns() && grammar.agreesToWhat(text)) return say(copy.CONSENT_DETAILS);
     if (shortCommand && (consentAsked || s.stage === 'refused') && grammar.analysisQuestion(text)) {
       return say(consentAsked ? copy.CONSENT_DETAILS : privacyDetails() + '\n\n' + copy.REFUSED_HINT);
     }
@@ -2849,8 +2855,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else if (m.kind === 'text' && orderOf(m.text)) await route(orderOf(m.text));
       // «لو حابب نكمل ابعت «موافق»» five times to somebody who sent their name, degree and phone, and asked «ابعت موافق على اى» (Dec 26): the hint once, then
       // the question itself, which says what they agree to. After a second no nobody is asked again.
-      else if (!s.askedAgain && (s.unknownCount > 0 || m.kind === 'text' && /(?:^| )موافق\S?(?= |$)/u.test(normalizeLoose(m.text)) && !/(?:^| )(?:مش|لا|غير|ولا)(?= |$)/u.test(normalizeLoose(m.text)))) { s.askedAgain = true; toConsent(); }
-      else if (s.unknownCount > 0) { if (m.kind === 'text' && isQuestion(m.text)) await handoff('unclassified'); else cardOnItsWay = true; }
+      // A free search needs no consent, a yes with more words around it gets the question itself, and so does «موافق على ايه».
+      else if (m.kind === 'text' && (grammar.routingIntent(m.text) === 'job' || namesFieldAndPlace(m.text))) await route('job');
+      else if (m.kind === 'text' && (grammar.leadingYes(m.text) || grammar.agreesToWhat(m.text))) toConsent();
+      else if (m.kind === 'text' && !s.askedAgain && (s.unknownCount > 0 || /(?:^| )موافق\S?(?= |$)/u.test(normalizeLoose(m.text)) && !/(?:^| )(?:مش|لا|غير|ولا)(?= |$)/u.test(normalizeLoose(m.text)))) { s.askedAgain = true; toConsent(); }
+      else if (m.kind === 'text' && s.unknownCount > 0) { if (asksSomething(m.text)) await handoff('unclassified'); else cardOnItsWay = true; }
       else { reply(copy.REFUSED_HINT); s.unknownCount += 1; }
       break;
     case 'awaiting_cv': {

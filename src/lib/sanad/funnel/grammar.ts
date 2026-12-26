@@ -213,7 +213,7 @@ export function translationRequest(text: string): boolean {
 }
 // Campaign 2026-12-22: «يعني ايه تحلل بياناتي ؟» asks what the consent means.
 /** «ابعت موافق على اى» asks what the yes is for. «موافق على أي شغل» does not. */
-export const agreesToWhat = (text: string): boolean => /(?:^| )(?:ا?وافق|موافق\S?) (?:علي|ل) ?(?:اي|ايه|ايش)(?: (?:بالظبط|يعني|طيب|بقي|كده))?$/u.test(normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').trim());
+export const agreesToWhat = (text: string): boolean => /(?:^| )(?:ا?وافق|موافق\S?) (?:علي|ع|ل) ?(?:اي|ايه|ايش)(?: (?:بالظبط|يعني|طيب|بقي|كده))*$/u.test(normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').trim());
 export function analysisQuestion(text: string): boolean {
   const value = normalizeLoose(text);
   return value.split(' ').length <= 8 && /(?:^| )(?:تحلل|تحليل|يحلل|بتحلل|هتحلل|تحللوا)(?: |$)/u.test(value)
@@ -663,13 +663,14 @@ const consentAgain = list('اتفضل · اتفضلي · مفيش مشكله · 
 /** «اه ماشي حللوا», «ايوه يا باشا ابدأ»: a yes in their own words, with others around it that no list has. It counts only where a model heard a plain yes as well (#176). */
 export function ownYes(input: string): boolean {
   const text = unglued(input).trim(), value = normalizeLoose(text);
-  return value.split(' ').length <= 10 && !negativeMarker.test(text) && !/[?؟]/u.test(text) && !/(?:^| )(?:لا|مش|ولا|بلاش|\S?م\S{2,}ش)(?= |$)/u.test(value)
+  // «ماشي بلغني» asks to hear about jobs later, and «موافق لايه» asks what for: neither is a yes to the analysis.
+  return value.split(' ').length <= 10 && !agreesToWhat(text) && !/(?:^| )[وف]?\S?(?:بلغ|عرفن|عرفو|نبه)\S*(?= |$)/u.test(value) && !negativeMarker.test(text) && !/[?؟]/u.test(text) && !/(?:^| )(?:لا|مش|ولا|بلاش|\S?م\S{2,}ش)(?= |$)/u.test(value)
     && /^(?:(?:و|طب|طيب|خلاص|تمام|يا \S+) )*(?:اه|اها|ايوه|ايوا|نعم|ماشي|اوك|اوكي|ok|اكيد|طبعا|اتفقنا|موافق\S?|موافقين|حلل\S*|كمل\S*)(?= |$)/u.test(value)
     && !limits.test(value) && !limitsUse(value) && !aboutTheWork.test(value.replace(/^(?:\S+ ){0,2}?موافق\S* /u, ''));
 }
 export function consentInWords(input: string): boolean {
   const text = unglued(input).trim();
-  if (text.length > 400 || negativeMarker.test(text) || /[?؟]/u.test(text) || text.split(/\n+/u).slice(1).some(line => yesNo(line) === 'no')) return false;
+  if (text.length > 400 || agreesToWhat(text) || negativeMarker.test(text) || /[?؟]/u.test(text) || text.split(/\n+/u).slice(1).some(line => yesNo(line) === 'no')) return false;
   const value = normalizeLoose(text), bare = value.replace(yesWrap, ' ').replace(/\s+/gu, ' ').trim();
   if (exact(bare, yes) || exact(bare, consentAgain) || /^(?:1 )?(?:موقف|مرافق|موفق)$/u.test(bare)) return true;
   if (!agrees.test(bare)) return false;

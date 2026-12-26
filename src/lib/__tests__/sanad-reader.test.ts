@@ -322,6 +322,29 @@ async function realMorning() {
   const searches = count(under, 'suggestJobs'); has(await under.say('كاشير في الجيزة'), copy.CONSENT_NOTICE); assert.equal(count(under, 'suggestJobs'), searches + 1); assert.equal(under.state.jobSearch?.declined, undefined); has(await under.say('والنبي يا عم'), copy.CONSENT_REASK);
   // «بلّغني» under a list is our own word too, never a call for a person.
   const watch = chat(reads({ 'بلغنى': { act: 'person' } })); await watch.say('كاشير، 3 سنين، الجيزة'); await watch.say('1'); has(await watch.say('بلغنى'), 'هدوّر كل يوم'); assert.equal(watch.state.owner, 'sanad'); assert.ok(!hear.asksToWatch('بلغني المرتب كام'));
+  // A question is never met with silence, and a second list they refuse gets its own question once more.
+  const quiet = async (jobs?: ChatConfig['jobs']) => { const c = chat({ style: 'classic', jobs }); await c.say('عايز شغل محاسب في القاهرة'); await c.say('مش موافق'); has(await c.say('والنبي يا باشا'), copy.CONSENT_NOTICE); return c; };
+  for (const text of ['طب عندكم ايه المتاح', 'ينفع ابعت فويس', 'هو الشغل فين']) assert.ok(await (await quiet()).say(text), text);
+  const brief = await quiet(); lacks(await brief.say('الشغل عبارة عن ايه'), '1️⃣ موافق');
+  const second = await quiet([[job(1)], [job(2)]]); await second.say('كاشير في الجيزة'); assert.equal(await second.say('مش موافق'), copy.SEARCH_CONSENT_REFUSED); has(await second.say('فلانة الفلانية'), copy.CONSENT_NOTICE); assert.equal(await second.say('جنب المحطة'), '');
+  const gone = async () => { const c = chat({ style: 'classic' }); await c.say('عايز شغل محاسب في القاهرة'); Object.assign(c.state, { stage: 'refused', jobSearch: null, askedAgain: true, unknownCount: 1, noReading: true }); return c; };
+  has(await (await gone()).say('عايز شغل كاشير في الجيزة'), copy.CONSENT_NOTICE); for (const text of ['أيوه\nاسمي فلان', 'ابعت موافق على اى']) { const c = await gone(); has(await c.say(text), copy.CONSENT_NOTICE); assert.equal(c.state.consent, null); }
+  for (const kind of ['pdf', 'voice', 'image'] as const) assert.equal(await (await gone()).send(kind), copy.REFUSED_HINT, kind); assert.equal(await (await gone()).say('والنبي يا عم'), '');
+  // «مش هحلّل بياناتك» holds from that line on, delivered notice or not.
+  const unseen = chat(reads({ 'والنبي يا عم': { act: 'unclear' } }, { style: 'classic' })); await unseen.sayUndelivered('عايز شغل محاسب في القاهرة'); assert.equal(await unseen.say('مش موافق'), copy.SEARCH_CONSENT_REFUSED); const asked = count(unseen, 'readTurn'); await unseen.say('والنبي يا عم'); assert.equal(count(unseen, 'readTurn'), asked);
+  // The guided chat: «موافق على ايه» keeps its own three ways, never «2 مش موافق» whose «2» would give the data; after a no the hint comes once.
+  const method = async () => { const c = chat(); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); await c.say('1'); await c.say('1'); assert.equal(c.state.guided?.step, 'method'); return c; };
+  const what = await (await method()).say('ابعت موافق على اى'); has(what, 'رقم الطريقة'); lacks(what, 'مش موافق');
+  const left = await method(); await left.say('مش موافق'); has(await left.say('فلانة الفلانية'), 'اكتب «موافق»'); assert.equal(await left.say('ليسانس حقوق'), ''); assert.equal(await left.say('جنب المحطة'), ''); assert.equal(left.state.owner, 'sanad'); has(await left.say('موافق'), '1️⃣');
+  // Neither asks for the analysis: «موافق لايه», «ماشي بلغني».
+  for (const text of ['موافق لايه', 'موافق علىايه', 'موافق على ايه']) { const c = chat({ style: 'classic' }); await c.say('عايز شغل محاسب في القاهرة'); await c.say(text); assert.equal(c.state.consent, null, text); }
+  assert.equal(words({ act: 'yes' }, spot('consent', { guided: false }), 'ماشي بلغني'), 'own'); assert.ok(grammar.ownYes('اه ماشي حللوا'));
+  // Their own words again, one by one.
+  assert.equal(words({ act: 'ask' }, none, 'عرفني المرتب كام'), 'answer'); assert.equal(words({ act: 'yes' }, spot('jobs', { picks: 1, listed: 1 }), 'كلموني لما يجيلكم حاجة'), 'own'); assert.equal(words({ act: 'no' }, none, 'لا في سوهاج من غير خبرة'), 'own');
+  assert.equal(words({ act: 'other_jobs', why: 'far' }, list, 'بعيد انا مش ساكن في القاهرة'), 'بعيد عليا'); has(words({ act: 'other_jobs', why: 'far' }, list, 'بعيد انا ساكن في الجيزة'), 'الجيزة');
+  lacks(words({ act: 'tell', job: 'any', years: 0 }, spot('search', { works: true }), 'معنديش أي خبرة'), 'أي شغل'); assert.equal(words({ act: 'other_jobs', why: 'pay' }, list, 'مفيش حاجة مناسبة ليا'), 'ولا وظيفة مناسبة');
+  const alone = chat({ jobs: [[cars, job(2)]] }); await alone.say('ميكانيكي، 3 سنين، القاهرة'); await alone.say('1'); await alone.say('أنا مدير حركة سيارات'); assert.equal(alone.state.guided?.step, 'jobs'); await alone.say('معدات'); assert.equal(alone.state.guided?.step, 'offer');
+  const pay = chat({ jobs: [[job(1), job(2)], [job(3)]] }); await pay.say('كاشير، 3 سنين، الجيزة'); await pay.say('1'); await pay.say('ولا وظيفة'); await pay.say('المرتب'); has(await pay.say('مش عارف المرتب كام عندكم'), 'المرتب بتحدده');
   // Who will decide when there is something near has refused nothing.
   const waits = 'لما تلاقى شغل قريب أبقى احدد البيانات', w = chat(reads({ [waits]: { act: 'later' } }, { style: 'classic', jobs: [[job(1)]] })); await w.say('عايز شغل محاسب في القاهرة'); assert.equal(await w.say(waits), copy.LATER); assert.ok(w.state.jobSearch); assert.equal(w.state.consent, null);
 }

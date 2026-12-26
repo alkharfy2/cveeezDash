@@ -271,9 +271,9 @@ const NOT_TO_COMPANIES = /(?:^| )(?:مش|لا|بلاش|من غير|بدون|مح
 const ABOUT_DATA = /(?:بيانات|معلومات)(?:ي|نا)(?!\p{L})|خصوصي|(?:رقمي|رقمنا)(?!\p{L}).*(?:شرك|حد(?!\p{L}))|(?:تعمل|تبيع|تدو)\S*(?!\p{L}).*(?:رقمي|رقمنا)(?!\p{L})/u;
 /** «دبلوم سياحة وفنادق» is what they studied, not the work they ask for. */
 const DEGREE = /(?:^| )\S{0,2}(?:دبلوم|دبلومه|بكالوريوس|ليسانس|خريج\S{0,2}|متخرج\S{0,2}|كليه|معهد|موهل\S{0,2}|بدرس|دراسه|طالب\S?)(?: (?!و?(?:خبره|اشتغلت|شغال|كنت|عايز|عاوز|في|من)\S*)\S+){1,3}/gu;
-const ANY_WORK = /(?:^| )[وفبل]{0,2}(?:ال)?(?:اي|كل|حاجه|متاح\S*|موجود\S*|خلاص|لقمه|فارق\S*|يفرق\S*|مهم|غير\S+|تاني\S*)(?= |$)/u;
-const BARE_NO = /^(?:لا|مش|ولا|مفيش|مافيش|لا يوجد|غير موجود)(?: (?:حاجه|وظيفه|واحده|وظايف|يوجد|مناسب\S?|منهم|فيهم|دول)){0,3}$/u;
-const LIVES_IN = /(?:^| )(?:و|ف)?(?:انا (?:(?!مش )\S+ )?من|ساكن\S{0,2}|قاعد\S{0,2} في|عايش\S{0,2}|بيتي في|سكني)(?= \S)/u;
+const ANY_WORK = /(?:^| )[وفبل]{0,2}(?:ال)?(?:(?:اي|كل)(?! (?:خبر|موهل|شهاد|كورس|تعليم|مهار|سابق))|حاجه|متاح\S*|موجود\S*|خلاص|لقمه|فارق\S*|يفرق\S*|مهم|غير\S+|تاني\S*)(?= |$)/u;
+const BARE_NO = /^(?:لا|مش|ولا|مفيش|مافيش|لا يوجد|غير موجود)(?: (?:حاجه|وظيفه|واحده|وظايف|يوجد|مناسب\S?|مناسبني|تناسبني|منهم|فيهم|دول|ليا|لي|خالص)){0,4}$/u;
+const LIVES_IN = /(?:^| )(?:و|ف)?(?:انا (?:(?!مش )\S+ )?من|(?<!(?:مش|مو) )(?:ساكن\S{0,2}|قاعد\S{0,2} في|عايش\S{0,2}|بيتي في|سكني))(?= \S)/u;
 export function planTurn(reading: Reading, at: Spot, text: string): Plan {
   // «عندي خبره في المخازن والبيع» came back once as a city and an age, and the work was asked again (Dec 26): what the rules heard under «بتشتغل إيه؟» stays.
   const heard = at.step === 'search' && !at.listed && ['tell', 'search'].includes(reading.act) && !reading.job && !reading.notWanted ? searchChoices(normalizeLoose(text).replace(DEGREE, ' ')).field : undefined;
@@ -313,7 +313,7 @@ export function planTurn(reading: Reading, at: Spot, text: string): Plan {
     }
     // Only their own words refuse the analysis.
     // «لا فى سوهاج» got «بالتوفيق»: a no with a place or a job in it is about the search.
-    case 'no': return wants ? search() : at.step === 'search' && !/(?:^| )(?:مش|بلاش|غير|ولا|م\S{2,}ش)(?= |$)/u.test(normalizeLoose(text)) && !!(searchChoices(text).field || searchChoices(text).place) ? own : at.step === 'consent' || at.fresh ? own : menu ? answer : words(COMMAND.no);
+    case 'no': return wants ? search() : at.step === 'search' && !/(?:^| )(?:مش|بلاش|غير|ولا|م\S{2,}ش)(?= |$)/u.test(normalizeLoose(text).replace(/(?:^| )(?:من غير|معنديش|بدون) (?:اي )?(?:خبر|موهل|شهاد)\S*/gu, ' ')) && !!(searchChoices(text).field || searchChoices(text).place) ? own : at.step === 'consent' || at.fresh ? own : menu ? answer : words(COMMAND.no);
     case 'ask': return wants && at.step === 'search' ? search() : at.step === 'offer' && (grammar.asksHowToPay(text) || grammar.asksWhereToPay(text)) ? words(COMMAND.pay) : answer;
     case 'take': if (at.listed && r.pick && r.pick <= at.listed) return { ...words(String(r.pick), r.asks) as Extract<Plan, { do: 'words' }>, back: true };
     // falls through: the open question is about the jobs themselves

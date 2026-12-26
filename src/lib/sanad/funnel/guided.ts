@@ -111,7 +111,9 @@ export function createGuided(c: GuidedContext) {
   /** «يا فندم انا مدير حركه سيارات» chose the job at «العالمية لبلاستيك السيارات» and got its price (Dec 26): a word of an ad is a choice only when the model heard no search in it. */
   const picked = (text: string, jobs: readonly GuidedJob[]): ReturnType<typeof hear.pickedJob> => {
     const pick = hear.pickedJob(text, jobs);
-    return pick && pick !== 'many' && !pick.digit && ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') ? null : pick;
+    // With nobody to read it, «انا مدير حركة سيارات» says so by itself; «انا عايز التانية» does not.
+    const themselves = ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') || c.readAs() === null && /^(?:يا \S+ )?(?:(?:و|ف)?انا|بشتغل|شغال\S?|اشتغلت|كنت)(?= )(?!.* (?:عايز|عاوز|محتاج|اختار|اخترت|عاجب|يناسب|مناسب))/u.test(normalizeLoose(text));
+    return pick && pick !== 'many' && !pick.digit && themselves ? null : pick;
   };
   const tell = (one: GuidedAsk): void => { g().told = [...new Set([...g().told ?? [], one])]; };
 
@@ -867,7 +869,7 @@ export function createGuided(c: GuidedContext) {
   const setPlan = (plan: 'trial' | 'month'): void => { s().payment = { awaitingReceipt: false, screenshotAsked: false, plan, menu: null }; };
   async function atMethod(text: string, choice: number | null, yes: boolean, done: () => true): Promise<boolean> {
     const stopped = s().stage === 'refused';
-    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
+    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text) || grammar.agreesToWhat(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
     const told = await askedAr(text);
     if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
@@ -939,6 +941,8 @@ export function createGuided(c: GuidedContext) {
       if (lost === 'work' && s().unknownCount > 0) { toClosed(null); return true; }
       if (lost === 'work' || lost === 'place') { await c.unknown(lost === 'work' ? say.askWorkAgainAr(f()) : say.askPlaceAgainAr(f()), FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true; }
     }
+    // After a no their name and their street are no answer to anything: the hint once, not a person called for it.
+    if (state.step === 'method' && s().stage === 'refused' && text && s().unknownCount > 0 && !hear.asksSomething(text)) { c.silent(); return true; }
     await c.unknown(hear.isQuestion(text) ? `${say.notSureAr(f())}\n\n${prompt()}` : prompt()!, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true;
   }
 
