@@ -139,7 +139,7 @@ export default function SanadMetricsPage() {
         <Card><CardHeader><CardTitle>رقم 99 النهارده حسب النوع</CardTitle></CardHeader><CardContent className="space-y-1 text-sm">
           {Object.keys(data.number.kinds).length ? Object.entries(data.number.kinds).map(([k, v]) => <p key={k}>{kindLabels[k] ?? k}: <span dir="ltr">{v}</span></p>)
             : <p>مفيش إرسال آلي النهارده.</p>}
-          <p className="text-xs text-muted-foreground">الحد المشترك {data.number.cap} رسالة آلية في اليوم للرقم؛ ردود سند ليها حد منفصل 300.</p>
+          <p className="text-xs text-muted-foreground">الحد المشترك {data.number.cap} رسالة آلية في اليوم للرقم؛ ردود سند على رقم 99 ملهاش حد.</p>
         </CardContent></Card>
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>ردود الذكاء الاصطناعي على أسئلة العملاء آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           {!data.aiAnswers ? <p>الأرقام دي لسه بتتجهز.</p> : <>

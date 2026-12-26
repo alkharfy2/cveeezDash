@@ -5,6 +5,7 @@ import type { Licence } from './ad-details';
 import type { AdQuestion, Asked } from './guided-copy';
 import type { GuidedJob } from './guided-state';
 import { outsideCurrentFields, searchChoices, yearsOfWork } from './job-search';
+import { phraseMatcher } from '../jobs/roles';
 import { menuChoice } from './grammar';
 import { customerPlace } from './customer-place';
 
@@ -103,6 +104,12 @@ export function saidPlace(text: string): { place: ReturnType<typeof customerPlac
   return { place: customerPlace(kept).place, refused: kept !== now };
 }
 
+/** Common jobs with no field here. Read only where the job itself was asked for: «بنك» or «جيم» elsewhere is about something else. */
+export const closedJob = phraseMatcher(['سمكري', 'سمكرة', 'دوكو', 'عفشجي', 'كاوتش', 'غسيل عربيات', 'غسيل سيارات', 'مغسلة', 'محار', 'عامل بناء', 'مقاولات', 'مصاعد', 'فكهاني', 'خضري',
+  'مرشد سياحي', 'طيران', 'مضيف', 'مضيفة', 'جنايني', 'رص بضاعة', 'مرتب بضاعة', 'ميرشندايزر', 'merchandiser', 'بروموتر', 'بنوك', 'بنك', 'تيلر', 'teller', 'banking', 'صرافة', 'شئون قانونية', 'شؤون قانونية',
+  'ترجمة', 'translation', 'مدرب', 'مدربة', 'كوتش', 'جيم', 'سباحة', 'منقذ', 'دكتور', 'دكتورة', 'اسنان', 'معمل', 'معمل تحاليل', 'تخاطب', 'خدمة اجتماعية', 'ميك اب', 'ميكب', 'تجميل', 'مصور', 'مصورة', 'تصوير', 'photography', 'photographer',
+  'فويس اوفر', 'اذاعة', 'ممثل', 'ممثلة', 'تمثيل', 'موديل', 'موسيقي', 'بيطري', 'صياد', 'دراي كلين', 'صيانة موبايلات', 'صيانة كمبيوتر', 'محصل', 'تحصيل', 'بحار', 'ملاحة', 'ترسانة', 'الومنيوم', 'زجاج', 'رخام', 'مطبعة',
+  'كيميائي', 'كيماويات', 'مساح', 'جمارك', 'مستخلص جمركي', 'teaching', 'teacher']);
 /** The customer's own name for work Sanad does not search: «تمريض في مستشفى». Null when it is lost inside a long sentence. */
 export function closedField(text: string): string | null {
   const wish = /^\s*(?:و\s?)?(?:أنا|انا|بنت|شاب|بشتغل|شغال|شغالة|كنت|عايز|عايزة|عايزه|عاوز|عاوزة|عاوزه|محتاج|محتاجة|محتاجه|بدور على|بدوّر على|ادور على|على|شغل|وظيفة|وظيفه)\s+/u;
@@ -111,7 +118,7 @@ export function closedField(text: string): string | null {
     // «تمريض في القليوبية»: the place is told apart; «تمريض في مستشفى» is the work itself.
     .map(one => { const [work, ...rest] = one.split(/\s(?:في|ف)\s/u); return rest.length && customerPlace(rest.join(' ')).place ? work.trim() : one; })
     .map(one => { const words = one.split(/\s+/u); while (words.length > 1 && customerPlace(words.at(-1)!).place) words.pop(); return words.join(' '); });
-  const part = parts.find(one => one && outsideCurrentFields(one) && one.split(/\s+/u).length <= 4);
+  const part = parts.find(one => one && (outsideCurrentFields(one) || closedJob(one)) && one.split(/\s+/u).length <= 4);
   return part && !/[?؟\p{Nd}]/u.test(part) ? part : null;
 }
 

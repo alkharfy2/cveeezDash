@@ -228,7 +228,8 @@ export function createGuided(c: GuidedContext) {
     if (age !== null) heard.age = age;
     if (years !== null) heard.years = years;
     if (!heard.field && hear.clinicDesk(text)) heard.field = { track: 'hr_admin', roleId: 'adm_reception' };
-    if (!heard.field && outsideCurrentFields(text)) heard.closed = hear.closedField(text);
+    const askedForWork = g().step === 'ask' && !js.field && !js.any || g().step === 'why' && one === 'work' || g().step === 'closed';
+    if (!heard.field && (outsideCurrentFields(text) || askedForWork && !heard.home && hear.closedJob(text))) heard.closed = hear.closedField(text);
     else if (!heard.field && (anyWork(text) || starter(text) && !js.field)) heard.any = true;
     if (out) heard.out = true;
     return heard;
