@@ -106,7 +106,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       const bound = audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType);
       if (bound === null) return deny(options, 'unbounded_audio', nowMs);
       const seconds = Math.max(snapshot.durationBoundSeconds, bound);
-      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs, transcriber.id, 'sanad.voice');
+      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs, transcriber.id, options.pool === 'free' ? 'sanad.voice-free' : 'sanad.voice');
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {
         answer = await transcriber.transcribe(snapshot);

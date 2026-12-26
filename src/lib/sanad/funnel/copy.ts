@@ -16,10 +16,12 @@ export const ROUTING_QUESTION = `أهلاً بيك 👋 أنا سند من CVeee
 export const ROUTING_REASK = 'ابعت 1 للبحث عن شغل، أو 2 لعمل CV.';
 export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const HELLO = 'أهلاً بيك 👋 أنا سند من CVeeez.';
-/** #176, the owner's words: said once, in the first message, to everybody whose messages a model reads. */
-export const AI_NOTICE = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+/** #176 and #177, the owner's words: said once, in the first message, to everybody whose messages a model reads and whose voice notes are heard. */
+export const AI_NOTICE = 'بقرا رسايلك وبسمع الفويسات بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+/** Until Dec 26, 2026. Whoever got this one was told nothing of voice notes. */
+export const AI_NOTICE_TYPED = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
 /** The first message as it is without that line. */
-export const withoutAiNotice = (text: string): string => text.replace(`\n${AI_NOTICE}\n`, '');
+export const withoutAiNotice = (text: string): string => text.replace(`\n${AI_NOTICE}\n`, '').replace(`\n${AI_NOTICE_TYPED}\n`, '');
 export const isRoutingQuestion = (text: string): boolean => [ROUTING_QUESTION, `${HELLO}\n${ROUTING_ASK}`].includes(withoutAiNotice(text));
 /** Campaign 2026-12-22: 289 customers, 109 reached a question they could answer. One digit answers this one. The order
  * is job-search.ts MENU_FIELDS. */

@@ -13,7 +13,7 @@ import { fileLines, fileNote, fileTurn, saidLast, talkPairs, type CustomerFile }
 import { outsideCurrentFields, saysSearch, searchChoices } from '../sanad/funnel/job-search';
 import { openAsk } from '../sanad/funnel/open-ask';
 import { jobWords, planTurn, readAvoid, readByRules, readerUser, readMessage, refusesReading, READER_SYSTEM, READING_ACTS, searchWords, toReading, type Reading, type Spot } from '../sanad/funnel/reader';
-import { FUNNEL_LIMITS } from '../sanad/funnel/types';
+import { FUNNEL_LIMITS, type FunnelInput } from '../sanad/funnel/types';
 import { SANAD_ROLES, type SanadRoleId } from '../sanad/jobs/roles';
 import type { SanadLlmProvider } from '../sanad/llm/types';
 import { GOVERNORATE_LABEL_AR } from '../sanad/match/reasons';
@@ -21,7 +21,7 @@ import { SANAD_TRACK_IDS, type SanadTrack } from '../sanad/tracks';
 
 const has = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(text.includes(part), `«${part}» in:\n${text}`); };
 const lacks = (text: string, ...parts: string[]): void => { for (const part of parts) assert.ok(!text.includes(part), `no «${part}» in:\n${text}`); };
-const NOTICE = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+const NOTICE = 'بقرا رسايلك وبسمع الفويسات بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
 const spot = (step: Spot['step'], over: Partial<Spot> = {}): Spot => ({ step, fresh: false, picks: 0, guided: true, paying: false, ...over });
 const reading = (over: Partial<Reading>): Reading => ({ act: 'search', asks: false, ...over });
 const words = (r: Partial<Reading>, at: Spot, text = 'كلام محدش يفهمه') => { const plan = planTurn(reading(r), at, text); return plan.do === 'words' ? plan.text : plan.do; };
@@ -351,6 +351,58 @@ async function realMorning() {
   const waits = 'لما تلاقى شغل قريب أبقى احدد البيانات', w = chat(reads({ [waits]: { act: 'later' } }, { style: 'classic', jobs: [[job(1)]] })); await w.say('عايز شغل محاسب في القاهرة'); assert.equal(await w.say(waits), copy.LATER); assert.ok(w.state.jobSearch); assert.equal(w.state.consent, null);
 }
 
+/** #177: whoever is told so in the first message is heard from the first message, and a voice note does what the same typed words do. */
+async function heardFromTheStart() {
+  let next: string | null = ''; const voice = () => next, heard = async (c: ReturnType<typeof chat>, said: string | null, over: object = {}) => { next = said; return c.send('voice', '', over); };
+  for (const style of ['guided', 'classic'] as const) {
+    // Said and typed: one conversation, word for word, and the recording is not kept. The first message tells them first.
+    const hello = 'السلام عليكم', lines = ['كاشير، 3 سنين، الجيزة', 'عايز شغل محاسب في القاهرة', 'والنبي يا عم'], spoken = chat({ style, reads: true, voice }), typed = chat({ style, reads: true });
+    assert.equal(await spoken.say(hello), await typed.say(hello));
+    for (const line of lines) assert.equal(await heard(spoken, line), await typed.say(line), `${style}: ${line}`);
+    assert.equal(count(spoken, 'transcribe'), 3); assert.equal(spoken.state.hears, true); assert.equal(spoken.state.voices?.count, 3); assert.equal(spoken.events.filter(name => name === 'voice_heard').length, 3); assert.equal(spoken.state.consent, null);
+    const first = chat({ style, reads: true, voice }), note = (id: string, over: object = {}): FunnelInput => { first.wait(60_000); return { kind: 'inbound', adLead: false, message: { id, atMs: first.now, kind: 'voice', text: '', file: { fileId: id, mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 }, ...over } }; };
+    // The very first message is a voice note: nobody has told them yet, so it gets the first message, and the next one is heard once that has arrived.
+    next = 'كاشير، 3 سنين، الجيزة'; const told = await first.input(note('note1')); has(told.text, NOTICE); lacks(told.text, 'مش بقدر'); lacks(told.text, copy.WRITE_PLEASE); assert.equal(count(first, 'transcribe'), 0);
+    has((await first.input(note('note2'))).text, 'كتب'); assert.equal(count(first, 'transcribe'), 0, 'the first message has not arrived');
+    const turn = await first.input(note('note3', { lastShownAtMs: first.now })); assert.equal(count(first, 'transcribe'), 1); assert.deepEqual(turn.result.purgeFileIds, ['note3']);
+    // Nobody hears it better a second time: a recording that failed is not kept either.
+    next = null; assert.deepEqual((await first.input(note('note4', { lastShownAtMs: first.now }))).result.purgeFileIds, ['note4']);
+    // A person who is told and leaves the chat with Sanad needs the words, not the recording.
+    const asks = chat({ style, reads: true, voice }); await asks.say(hello); next = 'عايز أكلم موظف'; asks.wait(60_000);
+    const call = await asks.input({ kind: 'inbound', adLead: false, message: { id: 'v9', atMs: asks.now, lastShownAtMs: asks.now - 1, kind: 'voice', text: '', file: { fileId: 'note9', mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 } } }); assert.deepEqual(call.result.purgeFileIds, asks.state.owner === 'human' ? [] : ['note9']);
+    // Told before Dec 26 that only typed messages are read, not told at all, or a no since then: not heard before the consent.
+    const old = chat({ style, reads: true, voice }); await old.say('السلام عليكم'); delete old.state.hears; await heard(old, 'كاشير'); assert.equal(count(old, 'transcribe'), 0);
+    const never = chat({ style, voice }); await heard(never, 'كاشير'); assert.equal(count(never, 'transcribe'), 0);
+    const no = chat({ style, reads: true, voice }); await no.say('السلام عليكم'); await no.say('مش عايز ذكاء اصطناعي'); assert.ok(no.state.noReading); await heard(no, 'كاشير'); assert.equal(count(no, 'transcribe'), 0);
+    // Too long, another format, silence, a service that is down, and the eleventh note of a day: they are asked to write, and never for a consent to be heard.
+    const long = { file: { fileId: 'f', mimeType: 'audio/ogg', bytes: 1, durationBoundSec: 121 } }, odd = { file: { fileId: 'f', mimeType: 'audio/amr', bytes: 1, durationBoundSec: null } };
+    for (const start of [[], ['عايز شغل محاسب في القاهرة']]) for (const [said, over, line] of [['كاشير', long, copy.VOICE_TOO_LONG], ['كاشير', odd, copy.VOICE_FORMAT], [null, {}, ''], ['', {}, ''], ['...', {}, ''], ['شكرا على المشاهدة', {}, ''], ['ترجمة نانسي قنقر', {}, ''], ['اشتركوا في القناة', {}, '']] as const) {
+      const c = chat({ style, reads: true, voice }); await c.say(hello); for (const one of start) await c.say(one);
+      const got = await heard(c, said, over); has(got, line); assert.match(got, /كتب/u, `${said}: ${got}`); lacks(got, 'قبل موافقتك'); assert.equal(count(c, 'transcribe'), line ? 0 : 1); assert.equal(c.state.owner, 'sanad');
+    }
+    const many = chat({ style, reads: true, voice }); await many.say('السلام عليكم'); many.state.voices = { sinceMs: many.now, count: FUNNEL_LIMITS.maxEarlyVoicesPerDay }; await heard(many, 'كاشير'); assert.equal(count(many, 'transcribe'), 0); many.wait(24 * 3_600_000); await heard(many, 'كاشير'); assert.equal(count(many, 'transcribe'), 1);
+  }
+  // A yes to the analysis is typed: Whisper can drop the «مش» of «مش موافق». A no, a stop and a person are taken as they were said.
+  const list = async () => { const c = chat({ style: 'classic', reads: true, voice }); await c.say('عايز شغل محاسب في القاهرة'); return c; }, method = async () => { const c = chat({ reads: true, voice }); await c.say('كاشير، 3 سنين، الجيزة'); for (let i = 0; i < 3; i++) await c.say('1'); assert.equal(c.state.guided?.step, 'method'); return c; };
+  for (const said of ['موافق', 'ايوه موافق', 'واحد', 'اه ماشي']) for (const make of [list, method]) { const c = await make(); await heard(c, said); assert.equal(c.state.consent, null, said); assert.ok(!c.events.includes('consent_granted'), said); }
+  const typedYes = await method(); has(await heard(typedYes, 'موافق'), 'رقم الطريقة'); await typedYes.say('1'); assert.ok(typedYes.state.consent);
+  const refuses = await list(); assert.equal(await heard(refuses, 'مش موافق'), copy.SEARCH_CONSENT_REFUSED); assert.ok(refuses.state.noReading);
+  // What cannot be taken back is asked once, and the answer is typed: «وقف» and «امسح بياناتي» may be what Whisper made of something else.
+  for (const make of [list, method]) {
+    const stops = await make(); assert.equal(await heard(stops, 'وقف الرسايل'), copy.CONFIRM_STOP); has(await heard(stops, 'ايوه'), copy.CONFIRM_STOP); assert.notEqual(stops.state.stage, 'stopped'); await stops.say('1'); assert.equal(stops.state.stage, 'stopped');
+    const goes = await make(); await goes.say('عايز امسح بياناتي'); await goes.say('2'); for (let i = 0; i < 2; i++) { has(await heard(goes, 'امسح بياناتي'), 'ابعت 1 للمسح'); has(await heard(goes, 'واحد'), 'ابعت 1 للمسح'); assert.notEqual(goes.state.stage, 'erased'); if (i === 0) await goes.say('2'); }
+    await goes.say('1'); assert.equal(goes.state.stage, 'erased'); assert.equal(goes.state.consent, null);
+  }
+  // «حولت ٩٠٠» heard at the offer: a person may look, but the plan they chose stays.
+  const pays = chat({ reads: true, voice }); await pays.say('كاشير، 3 سنين، الجيزة'); await pays.say('1'); await pays.say('1'); assert.equal(pays.state.guided?.step, 'offer'); await pays.say('حولت 250'); const plan = pays.state.payment?.plan; assert.equal(plan, 'trial'); await heard(pays, 'حولت 900'); assert.equal(pays.state.payment?.plan, plan);
+  // One digit is an answer; «مش عايز ذكاء اصطناعي» holds after the consent as well; and a full budget asks them to write.
+  const picks = chat({ reads: true, voice }); await picks.say('كاشير، 3 سنين، الجيزة'); await heard(picks, '١'); assert.equal(picks.state.guided?.step, 'jobs'); await heard(picks, '1.'); assert.equal(picks.state.guided?.step, 'offer');
+  const quiet = await method(); await quiet.say('1'); assert.equal(quiet.state.guided?.step, 'questions'); await quiet.say('مش عايز ذكاء اصطناعي'); const before = count(quiet, 'transcribe'); has(await heard(quiet, 'منى'), copy.WRITE_PLEASE); assert.equal(count(quiet, 'transcribe'), before);
+  // The page and the first message say the same, and the older notice still reads as a greeting.
+  assert.ok(copy.isRoutingQuestion(`${copy.HELLO}\n${copy.AI_NOTICE_TYPED}\n\n${copy.ROUTING_ASK}`)); assert.ok(copy.isRoutingQuestion(`${copy.HELLO}\n${copy.AI_NOTICE}\n\n${copy.ROUTING_ASK}`));
+  const typedList = await list(); await typedList.say('موافق'); assert.ok(typedList.state.consent);
+}
+
 /** The consent: only their own words give it or refuse it, whatever the model heard. */
 async function consentStaysTheirs() {
   for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
@@ -476,7 +528,7 @@ async function nearIsNoPlace() {
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await consentStaysTheirs(); await onlyAPlainYes(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await heardFromTheStart(); await consentStaysTheirs(); await onlyAPlainYes(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });

@@ -17,7 +17,7 @@ const kindLabels: Record<string, string> = { sanad_reply: 'ردود سند', san
   campaign: 'الحملات', follow_up: 'المتابعات' };
 const taskLabels: Record<string, string> = { 'sanad.sales-answer': 'الرد على أسئلة العملاء', 'sanad.cv-extract': 'قراية بيانات العميل', 'sanad.cv-correct': 'تعديلات البطاقة', 'sanad.receipt-read': 'قراية إيصالات التحويل', 'sanad-parse': 'قراية إعلانات الوظايف',
   'sanad-telegram-ocr': 'قراية صور تليجرام', 'sanad.cv-model': 'تفصيل الـCV على الوظيفة', 'sanad.cv-translate': 'ترجمة الـCV', 'sanad.cv-translate-repair': 'تصحيح الترجمة', 'sanad.cv-translation-fidelity': 'مراجعة الترجمة',
-  'sanad.master-extract': 'قراية الـCV الأساسي', 'sanad.master-correct': 'تعديلات الـCV الأساسي', 'sanad.master-polish': 'صياغة الـCV الأساسي', 'sanad.master-polish-repair': 'تصحيح الصياغة', 'sanad.voice': 'الرسايل الصوتية' };
+  'sanad.master-extract': 'قراية الـCV الأساسي', 'sanad.master-correct': 'تعديلات الـCV الأساسي', 'sanad.master-polish': 'صياغة الـCV الأساسي', 'sanad.master-polish-repair': 'تصحيح الصياغة', 'sanad.voice': 'فويسات المشتركين', 'sanad.voice-free': 'فويسات قبل الاشتراك' };
 const rejectionLabels: Record<string, string> = { invalid_output: 'رد مش مفهوم من الموديل', form: 'صياغة مكسورة أو طويلة', contact: 'رقم أو إيميل أو لينك', number: 'رقم مش من عندنا', site_or_secret: 'موقع أو بيانات سرية',
   field_closed: 'قال إن مجال مفتوح مش متاح', competitor: 'ترشيح منافس', payment_method: 'طريقة دفع', money_back: 'وعد برجوع الفلوس', not_ours: 'خصم أو استعجال أو ادعاء', price: 'سعر غلط', after_work: 'دفع بعد الشغل', privacy: 'وعد خصوصية غلط',
   staff_only: 'كلام الفريق بس يقوله', promise: 'وعد بوظيفة أو مرتب', free: 'مجاني وهو مش مجاني', jobs_a_day: 'عدد وظايف غلط' };
