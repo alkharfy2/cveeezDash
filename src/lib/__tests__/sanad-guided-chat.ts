@@ -26,7 +26,7 @@ export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string
   /** #177: what is heard in the next voice note; null = it cannot be heard. */
   voice?: () => string | null }
 export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '18:00')) {
-  let state: FunnelState = initialFunnelState({ nowMs: startMs, style: config.style ?? 'guided', reads: config.reads }), clock = startMs, id = 0;
+  let state: FunnelState = initialFunnelState({ nowMs: startMs, style: config.style ?? 'guided', reads: config.reads }), clock = startMs, id = 0, shown: number | undefined;
   const calls: { name: string; args: unknown[] }[] = [], events: string[] = [];
   const note = (name: string, ...args: unknown[]): void => { calls.push({ name, args: structuredClone(args) }); };
   const lists = [...config.jobs ?? []];
@@ -60,13 +60,14 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
   async function run(input: FunnelInput, deliver = true): Promise<{ text: string; texts: string[]; result: StepResult }> {
     const result = await step(state, input, services);
     if (deliver) deliverTestQuestions(result, input);
+    if (deliver && result.replies.length) shown = clock + 1;
     for (const reply of deliver ? result.replies : []) if (reply.kind === 'document' && reply.masterReview && result.state.master) result.state.master.offered = { ...reply.masterReview, sentAtMs: clock };
     state = result.state; events.push(...result.events.map(event => event.name));
     const texts = result.replies.map(reply => reply.kind === 'text' ? reply.text : `[${reply.fileName}]`);
     return { text: texts.join('\n---\n'), texts, result };
   }
   const message = (kind: InboundKind, text: string, over: object = {}): FunnelInput => ({ kind: 'inbound', adLead: false,
-    message: { id: `in${++id}`, atMs: clock, kind, text, file: kind === 'text' ? null : { fileId: `file${id}`, mimeType: kind === 'pdf' ? 'application/pdf' : kind === 'voice' ? 'audio/ogg' : 'image/jpeg', bytes: 1000, pages: 1, durationBoundSec: 10 }, ...over } } as FunnelInput);
+    message: { id: `in${++id}`, atMs: clock, ...(shown === undefined ? {} : { lastShownAtMs: shown }), kind, text, file: kind === 'text' ? null : { fileId: `file${id}`, mimeType: kind === 'pdf' ? 'application/pdf' : kind === 'voice' ? 'audio/ogg' : 'image/jpeg', bytes: 1000, pages: 1, durationBoundSec: 10 }, ...over } } as FunnelInput);
   return {
     calls, events, services,
     get state() { return state; },

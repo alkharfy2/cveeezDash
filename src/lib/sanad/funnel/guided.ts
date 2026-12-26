@@ -916,6 +916,8 @@ export function createGuided(c: GuidedContext) {
     const under = (line: string): void => { if (fresh) c.go('job_search'); ask(fresh ? `${hello()}\n\n${line}\n\n${say.askAr(missing(), f())}` : `${line}\n\n${prompt()}`); };
     if (m.kind === 'voice') {
       if (step === 'old_cv') return false;
+      // The very first message: «بسمع الفويسات» goes out with this reply, and the next one is heard.
+      if (fresh && s().reads && s().readsToldAtMs == null) { c.go('job_search'); ask(`${hello()}\n\n${say.askAr(missing(), f())}`); return true; }
       if (step !== 'questions' && step !== 'together') { under(m.unheard && m.unheard !== copy.VOICE_FAILED ? m.unheard : say.voiceLaterAr(f())); return true; }
       // The engine hears it like typed words, ours first (`heard`), and gives back only what nobody understood.
       const said = await c.transcribeVoice(m);

@@ -1210,7 +1210,8 @@ async function main(): Promise<void> {
       assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
       // Audit #14 (Dec 21): every failed transcription gives the claim back (it used to keep it on «unavailable»).
       assert.equal(count(f, 'releaseExtraction'), 1);
-      assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.VOICE_FAILED);
+      // Never «ابعت 1 بعد شوية»: the «1» would be read as a CV, and nothing would hear the recording again.
+      assert.equal(text(r), copy.VOICE_FAILED);
     }
     {
       // A command transcript is not CV content: the claim goes back and nothing is extracted.
@@ -2405,7 +2406,7 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('', 'voice', file('voice')), f); assert.equal(text(r), copy.Q_RESTRICT);
     assert.deepEqual(f.calls.find((c) => c.name === 'transcribe')?.args[1], { pool: 'paid' });
     const freeBusy = fake({ voice: { ok: false, error: 'budget_exhausted' } });
-    assert.equal(text(await run(state(), inbound('', 'voice', file('voice')), freeBusy)), copy.FREE_BUSY);
+    assert.equal(text(await run(state(), inbound('', 'voice', file('voice')), freeBusy)), copy.VOICE_FAILED);
     const paidBusy = fake({ voice: { ok: false, error: 'budget_exhausted' } });
     assert.equal(text(await run(s, inbound('', 'voice', file('voice')), paidBusy)), copy.VOICE_FAILED);
     for (const stage of ['stopped', 'erased'] as const) {
