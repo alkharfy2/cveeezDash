@@ -283,6 +283,49 @@ async function neverTwice() {
   const g = chat(); await g.say('كاشير، 3 سنين، الجيزة'); await g.say('1'); has(await g.say('ولاوظيفه'), 'إيه اللي مش مناسب');
 }
 
+/** Forty real chats of the morning of Dec 26: what they wrote was clear, and Sanad went another way. */
+async function realMorning() {
+  // «اكتب «بلّغني»» was ours; the model heard «later» and they got «على راحتك».
+  for (const text of ['بلغنى', 'بلغنى ممكن', 'يبقى تكلمني لما يجيلك حاجة']) {
+    const c = chat(reads({ [text]: { act: 'later' } }, { jobs: [[]] })); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); has(await c.say(text), 'هدوّر كل يوم'); assert.equal(c.state.guided?.nudge?.kind, 'watch', text);
+  }
+  const none = spot('search', { listed: 0, works: true });
+  assert.equal(words({ act: 'no' }, none, 'لا فى سوهاج'), 'own'); assert.equal(words({ act: 'no' }, none, 'لا مش دلوقتي يا عم'), 'لأ');
+  const sohag = chat(reads({ 'لا فى سوهاج': { act: 'no' } }, { jobs: [[]] })); await sohag.say('مدخل بيانات، سنتين، سوهاج'); await sohag.say('1'); lacks(await sohag.say('لا فى سوهاج'), copy.JOB_SEARCH_DONE);
+  assert.equal(words({ act: 'no' }, none, 'لا مش عايز القاهرة'), 'لأ'); has(words({ job: 'any' }, spot('search', { works: true }), 'شوفلي غيره'), 'أي شغل');
+  // Too far, and where they live: the search goes there. «أسيوط بعيدة» names the far place.
+  const list = spot('jobs', { picks: 2, works: true });
+  has(words({ act: 'other_jobs', why: 'far' }, list, 'بعيد جداً انا من اوسيم جيزه دى سفر'), 'الجيزة'); assert.equal(words({ act: 'other_jobs', why: 'far' }, list, 'اسيوط بعيدة عليا اوي'), 'بعيد عليا'); assert.equal(words({ act: 'other_jobs', why: 'far' }, list, 'بعيد انا مش من القاهرة'), 'بعيد عليا');
+  // The reason of an earlier message is not the reason of «لا يوجد».
+  assert.equal(words({ act: 'other_jobs', why: 'pay' }, list, 'لا يوجد'), 'ولا وظيفة مناسبة'); assert.equal(words({ act: 'other_jobs', why: 'pay' }, list, 'مش هيكفوا البيت دول'), 'المرتب قليل');
+  // «أي شغل» needs their own word for it once the work is known.
+  lacks(words({ job: 'any', years: 0 }, spot('search', { works: true }), 'من غير خبره'), 'أي شغل'); has(words({ job: 'any', years: 0 }, spot('search'), 'مش بشتغل ومعنديش خبره'), 'أي شغل'); has(words({ job: 'any' }, spot('search', { works: true }), 'طب اي حاجة'), 'أي شغل');
+  // What they are is no choice of a job whose employer has the same word.
+  const title = 'يا فندم انا مدير حركه سيارات', cars = { ...job(1), titleAr: 'ميكانيكي معدات', employerAr: 'العالمية لبلاستيك السيارات' };
+  for (const [act, step] of [['tell', 'jobs'], ['search', 'jobs'], ['pick', 'offer']] as const) {
+    const c = chat(reads({ [title]: { act, ...(act === 'pick' ? { pick: 1 } : {}) } }, { jobs: [[cars, job(2)]], answer: () => 'فاهمك.' })); await c.say('ميكانيكي، 3 سنين، القاهرة'); await c.say('1'); await c.say(title); assert.equal(c.state.guided?.step, step, act);
+  }
+  // A pay nobody names does not hold the search back.
+  for (const text of ['ماشى', 'تمام', 'اللي تشوفه']) {
+    const c = chat({ jobs: [[job(1), job(2)], [job(3)]] }); await c.say('كاشير، 3 سنين، الجيزة'); await c.say('1'); await c.say('ولا وظيفة'); has(await c.say('المرتب'), 'يبدأ من كام'); lacks(await c.say(text), 'يبدأ من كام');
+  }
+  const leaves = chat({ jobs: [[job(1), job(2)], [job(3)]] }); await leaves.say('كاشير، 3 سنين، الجيزة'); await leaves.say('1'); await leaves.say('ولا وظيفة'); await leaves.say('المرتب'); const before = count(leaves, 'suggestJobs');
+  has(await leaves.say('شكرا'), 'تسلم'); await leaves.say('مش عايز خلاص'); assert.equal(count(leaves, 'suggestJobs'), before, 'a thank you and a goodbye search nothing');
+  // After a no: the hint once, then the question that says what they agree to, then nobody is asked again.
+  const no = chat({ style: 'classic' }); await no.say('عايز شغل محاسب في القاهرة'); await no.say('1'); no.state.stage = 'refused'; no.state.unknownCount = 0;
+  assert.equal(await no.say('فلانة الفلانية'), copy.REFUSED_HINT); has(await no.say('ليسانس حقوق'), copy.CONSENT_NOTICE);
+  no.state.stage = 'refused'; no.state.unknownCount = 0; assert.equal(await no.say('جنب المحطة'), copy.REFUSED_HINT); assert.equal(await no.say('الدور التاني'), ''); assert.equal(await no.say('جنب الميدان'), '');
+  const asks = chat({ style: 'classic' }); await asks.say('عايز شغل محاسب في القاهرة'); asks.state.stage = 'refused'; asks.state.unknownCount = 0; has(await asks.say('ابعت موافق على اى'), copy.CONSENT_NOTICE); assert.equal(asks.state.consent, null);
+  // The same under a list they were offered (classic): the question once more, then silence, a new search and a question still get a reply.
+  const under = chat({ style: 'classic', jobs: [[job(1)], [job(2)]] }); await under.say('عايز شغل محاسب في القاهرة'); assert.equal(await under.say('مش موافق'), copy.SEARCH_CONSENT_REFUSED); assert.equal(under.state.consent, null);
+  has(await under.say('فلانة الفلانية'), copy.CONSENT_NOTICE); for (const text of ['ليسانس حقوق', 'جنب الميدان', 'خبرة 3 سنين']) assert.equal(await under.say(text), '', text); lacks(await under.say('عندي 30 سنة'), 'لو موافق'); assert.equal(await under.say('ابعت موافق على اى'), copy.CONSENT_DETAILS); assert.equal(under.state.consent, null);
+  const searches = count(under, 'suggestJobs'); has(await under.say('كاشير في الجيزة'), copy.CONSENT_NOTICE); assert.equal(count(under, 'suggestJobs'), searches + 1); assert.equal(under.state.jobSearch?.declined, undefined); has(await under.say('والنبي يا عم'), copy.CONSENT_REASK);
+  // «بلّغني» under a list is our own word too, never a call for a person.
+  const watch = chat(reads({ 'بلغنى': { act: 'person' } })); await watch.say('كاشير، 3 سنين، الجيزة'); await watch.say('1'); has(await watch.say('بلغنى'), 'هدوّر كل يوم'); assert.equal(watch.state.owner, 'sanad'); assert.ok(!hear.asksToWatch('بلغني المرتب كام'));
+  // Who will decide when there is something near has refused nothing.
+  const waits = 'لما تلاقى شغل قريب أبقى احدد البيانات', w = chat(reads({ [waits]: { act: 'later' } }, { style: 'classic', jobs: [[job(1)]] })); await w.say('عايز شغل محاسب في القاهرة'); assert.equal(await w.say(waits), copy.LATER); assert.ok(w.state.jobSearch); assert.equal(w.state.consent, null);
+}
+
 /** The consent: only their own words give it or refuse it, whatever the model heard. */
 async function consentStaysTheirs() {
   for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
@@ -336,7 +379,7 @@ async function nearIsNoPlace() {
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await consentStaysTheirs(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });

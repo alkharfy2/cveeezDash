@@ -105,7 +105,8 @@ export async function evaluateSalesAnswers(providers: readonly SanadLlmProvider[
   } }));
   const rows: SalesRow[] = [];
   const queue = cases.map((c, at) => ({ c, at }));
-  await Promise.all(Array.from({ length: Math.min(12, cases.length) }, async () => {
+  // Twelve at once crowded the budget ledger until answers came too late: this judges the prompt, not the queue.
+  await Promise.all(Array.from({ length: Math.min(5, cases.length) }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { c, at } = next, started = Date.now();
       let raw: unknown;

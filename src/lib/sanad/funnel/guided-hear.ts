@@ -236,10 +236,12 @@ export const wantsNone = (text: string): boolean => {
 export const wrongKind = (text: string): boolean => /(?:^| )(?:نوع (?:ال)?(?:شغل|شغلانه|شغلانات|وظايف|وظيفه)) (?:\S+ )?(?:مش|مو|غير) /u.test(loose(text)) && !searchChoices(text).field;
 export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
 export const wantsWatch = (text: string): boolean => /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|عرفني|عرفيني|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
+/** «مش عارف», «اللي تشوفه», «أي مرتب»: they leave it to us. */
+export const noMatter = (text: string): boolean => !isQuestion(text) && /^(?:(?:طيب|والله|يا فندم) )*(?:(?:انا )?مش عارف\S*|معرفش|عادي|اللي (?:تشوف\S*|يجي|موجود|متاح)|اي (?:حاجه|مرتب|مبلغ|رقم|مكان|محافظه)|مش (?:مهم|فارق\S*|هتفرق)|حسب \S+)(?: \S+){0,3}$/u.test(loose(text));
 /** One word in common, without its «ال» and «و». */
 export const sameTrade = (one: string, other: string): boolean => { const words = (text: string): string[] => loose(text).split(' ').map(word => word.replace(/^(?:وال|ال|و)(?=\S{3})/u, '')).filter(word => word.length > 2), known = words(other); return words(one).some(word => known.includes(word)); };
-/** «ابعتلي لما ينزل حاجة» under a list they do not want. «عرّفني المرتب» there is a question. */
-export const asksToWatch = (text: string): boolean => (wantsWatch(text) || /(?:^| )[وف]?(?:بلغ|ابلغ|عرف|ابعت|قول|كلم|نبه|راسل)\S*(?= |$)/u.test(loose(text))) && /(?:^| )(?:لما|اول ما|لو|ساعه ما) (?:\S+ ){0,2}(?:ينزل|نزل|نزلت|تنزل|يجي|يجيلك|تلاقي|لقيت|يظهر|يبقي في|يكون في)(?= |$)/u.test(loose(text));
+/** «ابعتلي لما ينزل حاجة» under a list they do not want, or «بلّغني» alone, our own word for it (heard once as asking for a person). «عرّفني المرتب» there is a question. */
+export const asksToWatch = (text: string): boolean => /^(?:(?:طيب|تمام|ماشي|خلاص|لا|يبقي) )*(?:بلغني|بلغيني|ابلغني|بلغوني)(?: (?:ممكن|لو سمحت\S?|بقي))?$/u.test(loose(text)) || (wantsWatch(text) || /(?:^| )[وف]?[تب]?(?:بلغ|ابلغ|عرف|ابعت|بعت|قول|كلم|نبه|راسل)\S*(?= |$)/u.test(loose(text))) && /(?:^| )(?:لما|اول ما|لو|ساعه ما) (?:\S+ ){0,2}(?:ينزل|نزل|نزلت|تنزل|يجي|يجيلك|تلاقي|لقيت|يظهر|يبقي في|يكون في)(?= |$)/u.test(loose(text));
 export const wantsPlans = (text: string): boolean => /(?:^| )(?:باقات|باقه|الباقات|الباقه|مده اطول|فتره اطول|اكتر من اسبوع|مدد|المدد)(?: |$)/u.test(loose(text));
 export const writeItForMe = (text: string): boolean => /(?:^| )(?:اكتب\S{0,3} (?:انت|انتي|انتم|انتو)|انت (?:اللي )?(?:تكتب|اكتب)\S*|اكتبه|اكتبها|اكتبهم|مش عارف\S?|صعب\S?|معرفش)(?: |$)/u.test(loose(text));
 export const finished = (text: string): boolean => /^(?:انا )?(?:خلصت|خلاص|خلصت خلاص|خلاص كده|كده خلاص|كده تمام|تمام كده|بس كده|تم|خلصت كل حاجه|دي كل حاجه|ده كل حاجه)$/u.test(loose(text));

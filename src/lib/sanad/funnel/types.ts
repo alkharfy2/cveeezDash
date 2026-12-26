@@ -322,6 +322,8 @@ export interface FunnelState {
     remoteNone?: boolean;
     /** Told that this field opened, and nothing of it shown yet (#165): «تمام» runs the search. */
     unseen?: true;
+    /** They said no to the analysis under this list: its question is asked once more, not under every message. */
+    declined?: true;
     /** The talent-network referral was sent: the next outside field gets the short answer. */
     outside?: boolean;
     /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
@@ -462,6 +464,8 @@ export interface FunnelState {
   readsToldAtMs?: number;
   /** They refused the analysis or the AI: no model reads or answers them until they agree. */
   noReading?: true;
+  /** They said no to the analysis, went on writing, and got its question once more. */
+  askedAgain?: true;
   /** What was said and what is worth remembering about them. */
   file?: CustomerFile | null;
 }

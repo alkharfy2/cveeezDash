@@ -25,7 +25,7 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   assert.deepEqual(await ask({ kind: 'answer', textAr: '' }), { kind: 'rejected', text: '', reason: 'form', by: 'fake' });
   assert.deepEqual(await ask({ kind: 'other', textAr: good }), { kind: 'rejected', text: '', reason: 'invalid_output' });
   assert.deepEqual(await ask({ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }), { kind: 'rejected', text: '', reason: 'number', by: 'fake' });
-  // «x» in place of an answer (Claude, 1 to 3 of 46 questions): asked again, of the other model when there is one. A wording the guard refuses is not.
+  // «x» in place of an answer (Claude, 1 to 3 of 46 questions): asked again, of the other model when there is one.
   {
     const named = (id: string, replies: unknown[], calls: string[]): SanadLlmProvider => ({ ...provider(null), id, async structured() { calls.push(id); return { json: replies.length > 1 ? replies.shift() : replies[0] }; } });
     const again = async (...models: [string, unknown[]][]) => { const calls: string[] = []; const got = await answerCustomer({ providers: models.map(([id, replies]) => named(id, replies, calls)), env: {} }, input, { dataClass: 'customer' }); return [calls.join(), got.kind, got.by]; };
@@ -33,7 +33,22 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
     assert.deepEqual(await again(['one', [empty]], ['two', [full]]), ['one,two', 'answer', 'two']);
     assert.deepEqual(await again(['one', [empty, full]]), ['one,one', 'answer', 'one']);
     assert.deepEqual(await again(['one', [empty]], ['two', [empty]]), ['one,two', 'rejected', 'two']);
-    assert.deepEqual(await again(['one', [{ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }]], ['two', [full]]), ['one', 'rejected', 'one']);
+    assert.deepEqual(await again(['one', [{ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }]], ['two', [full]]), ['one,one', 'rejected', 'one']);
+    // Dec 26: «ادفع لما اتقبل في الوظيفه صح» got «ممكن تكتبها بطريقة تانية؟», because the guard dropped the only wording. At every step the model hears why and writes it once more.
+    const late = { kind: 'answer', textAr: 'أيوه، هتدفع بعد ما تشتغل.' }, asked: string[] = [];
+    for (const step of ['offer', 'describe_work', 'confirm_card', 'search'] as const) {
+      const replies = [late, full], twice: SanadLlmProvider = { ...provider(null), async structured(req) { asked.push(req.user); return { json: replies.shift() }; } };
+      assert.deepEqual(await answerCustomer({ providers: [twice], env: {} }, { ...input, step }, { dataClass: 'customer' }), { kind: 'answer', text: good, invite: true, by: 'fake' }, step);
+    }
+    assert.ok(!asked[0].includes('WAS NOT SENT')); assert.match(asked[1], /WAS NOT SENT, because it named paying together with being hired/);
+    // After a «لا» the price is not said again unless they ask; when there is no better wording, the true one stands.
+    const sells = { kind: 'answer', textAr: 'معاك حق تحذر. ولو حابب تجرب، أسبوع بـ250 جنيه.' }, calm = { kind: 'answer', textAr: 'معاك حق تحذر، وسند مش بيبيع وظيفة.' };
+    const afterNo = async (question: string, customer: string[], ...replies: unknown[]) => (await answerCustomer({ providers: [{ ...provider(null), async structured() { return { json: replies.shift() }; } }], env: {} }, { ...input, question, customer }, { dataClass: 'customer' })).text;
+    assert.equal(await afterNo('مش محتاج واحد نصاب', [copy.SAID_NO_FACT], sells, calm), calm.textAr); assert.equal(await afterNo('مش محتاج واحد نصاب', [], sells, calm), sells.textAr);
+    assert.equal(await afterNo('طب بكام؟', [copy.SAID_NO_FACT], sells, calm), sells.textAr); assert.equal(await afterNo('مش محتاج واحد نصاب', [copy.SAID_NO_FACT], sells, late), sells.textAr);
+    // Nobody answers the second time: the first verdict stands, it is not «the service is down».
+    const once: SanadLlmProvider = { ...provider(null), async structured(req) { if (req.user.includes('WAS NOT SENT')) throw new Error('down'); return { json: late }; } };
+    assert.deepEqual(await answerCustomer({ providers: [once], env: {} }, input, { dataClass: 'customer' }), { kind: 'rejected', text: '', reason: 'staff_only', by: 'fake' });
   }
   const talk: SanadStructuredRequest<unknown>[] = [];
   await answerCustomer({ providers: [provider({ kind: 'answer', textAr: good }, talk)], env: {} }, { ...input, history: [{ q: 'ليه\nبفلوس', a: 'عشان البحث.' }] }, { dataClass: 'customer' });
@@ -57,6 +72,9 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   }
   assert.equal(safeAnswer('البحث كل يوم مجانًا مع الاشتراك.', at('search')), null, 'the daily search is paid at every step');
   const early = 'فاهمك، لازم ترجعي قبل الساعة 4 عشان الأولاد.'; assert.equal(safeAnswer(early, at('jobs', 'لازم ارجع قبل ٤ عشان العيال')), early); assert.equal(safeAnswer(early, at('jobs', 'معايا عيال')), null);
+  // Dec 26: a promise of the daily search to somebody with no subscription.
+  for (const promise of ['أنا هدوّر كل يوم عمل على شغل الأمن في القاهرة.', 'ولو لقيت حاجة مناسبة أوصّلهالك هنا.', 'أول ما ينزل إعلان مناسب هبعتهولك.', 'هدوّرلك في القاهرة كل يوم.']) for (const step of ['search', 'jobs', 'consent'] as const) assert.deepEqual(reviewAnswer(promise, at(step, 'مفيش حاجة مفيدة')), { rejected: 'later_promise' }, promise);
+  for (const fine of ['سند بيدوّر على الوظايف في أكتر من موقع كل يوم عمل.', 'اكتبلي الشغل والمحافظة وأدوّرلك فيها مجانًا.', 'الوظايف اللي فوق نزلتها شركات.', 'التقديم بيتعمل بعد ما تختار الوظيفة.', 'لو لقيت وظيفة تعجبك ابعتلي رقمها.']) assert.equal(safeAnswer(fine, at('jobs', 'مفيش حاجة مفيدة')), fine, fine);
   const theirCv = 'الـCV بيتكتب من خبرتك الحقيقية بس، وانت بتراجعه.'; assert.equal(safeAnswer(theirCv, at('search')), theirCv);
   const only = 'بياناتك بنستخدمها بس عشان نفحص الـCV بتاعك.'; assert.equal(safeAnswer(only, at('consent')), null, 'the companies are a use too');
   // The search does not follow hours, and the open question stands right under the answer.

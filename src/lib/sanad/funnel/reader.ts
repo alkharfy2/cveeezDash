@@ -83,15 +83,15 @@ yes = they accept what the OPEN QUESTION offers («ماشي ابعت», «يلا
 no = they refuse what the OPEN QUESTION offers, and say nothing else to do.
 pick = they choose one numbered option of the OPEN QUESTION by its number, its name or a description; put its number in pick. A question that mentions one («مرتبها كام دي؟») is ask.
 take = they choose one of JOBS while the OPEN QUESTION is about something else; put the number of the job in pick. They may name it by its work, its employer or its place: «خلاص خليها بتاعة طنطا» means the job in طنطا, it is no search. A question about one job is ask.
-search = they name the work or the place they want, or change it, also as a bare list of jobs, or a trade they say is theirs when Sanad asked what work they want.
+search = they name the work or the place they want, or change it, also as a bare list of jobs, or a trade they say is theirs when Sanad asked what work they want. «انا مش شيف، انا في استقبال الفنادق» at any step corrects the work: search, with job the second and notWanted the first.
 other_jobs = the jobs shown do not suit them, and they name no other job or place. Too far, too little pay and «مش مناسب» are other_jobs.
 tell = they only say something about themselves: age, years, schooling, papers, family, hardship, that no employer answers them; or they correct what is written about them; or they say they have a CV or none, also «عندي CV جاهز، ابعته؟».
 ask = any question to Sanad (who are you, are you a robot, how do I apply, may I send a voice note), a doubt, an objection, a problem they met («التحويل مش راضي يتم»), or a condition of theirs (paying only from their first salary): it waits for an answer.
 subscribe = they want to start the paid subscription now. pay = they know the price and ask how, where or to which number the money is sent («احول على رقم ايه»); who offers to pay after they are hired or from their salary («لما اشتغل هديكم») sets a condition, and that is ask. paid = they say the money is already sent.
 later = they will think, ask somebody, write, send or pay at another time, or ask Sanad to wait.
-goodbye = they do not want to go on, or found a job.
+goodbye = they do not want to go on, or found a job. A few words that name a work, a thing they make or a place are no goodbye and no refusal: they add to the search («او تقفيل فوط», «لا في سوهاج» = search).
 thanks = only a greeting, thanks, praise or a prayer.
-person = they want a human being or a phone call, or complain that Sanad or its team does not answer them.
+person = they want a human being or a phone call, or complain that Sanad or its team does not answer them. «بلّغني», «كلموني لما يجيلكم حاجة» ask to be told when a job comes, and that is yes.
 cv = they want us to write or edit a CV for them, also «السي في بكام». A CV they already have is tell.
 linkedin = they want a LinkedIn profile made.
 unclear = the message means nothing you can find, even with the TALK. A question is never unclear.
@@ -100,7 +100,7 @@ asks: true when the message also holds a question, a doubt or an objection that 
 
 Facts: only what MESSAGE itself says. Leave out every fact it does not state, and never repeat FILE.
 job = the one job they want most, as an id from the list. A family id only when they name the field and no particular job. any = any job at all («اي حاجة», «اي مجال», «المتاح ايه»), also when they except some jobs; «اي حاجة في فندق» is hospitality. other = a job that nothing in the list covers (doctor, nurse, teacher, barber, lawyer, imam, pharmacist); then write it in jobAr in 1 to 3 Arabic words. Whoever sells in a shop («بياع», «ببيع في محل هدوم») is sales_retail, and hsp_cashier only when they say كاشير. Every cook, baker, pastry maker and butcher is hsp_chef, and «تباع» (a driver's mate) is scm_worker. A school degree or a faculty is no job. A job they had before is a job they want only when Sanad asked what work they want, or they say they want the same. When they name several jobs, take the first and put the others in note.
-place = the governorate of the city, district or village they want to work in, or live in when they name no other: ${PLACES.slice(0, -3).join(', ')}; a district belongs to its governorate (مدينة نصر, حلوان = cairo; الدقي, فيصل, أكتوبر = giza; شبرا الخيمة, بنها = qalyubia); greater_cairo = only «القاهرة الكبرى», or Cairo and Giza named together; anywhere = any governorate; abroad = outside Egypt. A place they turn down is no place, and «قريب», «قريب من بيتي», «جنبي», «في محافظتي» name none.
+place = the governorate of the city, district or village they want to work in, or live in when they name no other: ${PLACES.slice(0, -3).join(', ')}; a district belongs to its governorate (مدينة نصر, حلوان = cairo; الدقي, فيصل, أكتوبر = giza; شبرا الخيمة, بنها = qalyubia); greater_cairo = only «القاهرة الكبرى», or Cairo and Giza named together; anywhere = any governorate; abroad = outside Egypt. A place they turn down is no place, and «قريب», «قريب من بيتي», «جنبي», «في محافظتي» name none. «بعيد، انا من اوسيم جيزة» is too far, and place is where they live.
 home = true when they want to work from home or online.
 years = years of work experience, 0 only when they say they have none or never worked. A number of years of age, of study or «سنة التخرج» is not years.
 age = their age. gender = only when they say it or the grammar shows it («عايزة», «خريجة», «متجوزة», «جوزي», «انا ام» = female; «مراتي» = male; «عايز», «متخرج» alone shows nothing, because women write it too).
@@ -247,6 +247,8 @@ export interface Spot {
   step: ReadStep;
   /** Nothing was sent to them yet. */
   fresh: boolean;
+  /** The work they want is known. */
+  works?: boolean;
   /** The numbered options on their screen. */
   picks: number;
   /** The guided search: it takes the years, the age, the pay and the licence too. */
@@ -269,10 +271,17 @@ const NOT_TO_COMPANIES = /(?:^| )(?:مش|لا|بلاش|من غير|بدون|مح
 const ABOUT_DATA = /(?:بيانات|معلومات)(?:ي|نا)(?!\p{L})|خصوصي|(?:رقمي|رقمنا)(?!\p{L}).*(?:شرك|حد(?!\p{L}))|(?:تعمل|تبيع|تدو)\S*(?!\p{L}).*(?:رقمي|رقمنا)(?!\p{L})/u;
 /** «دبلوم سياحة وفنادق» is what they studied, not the work they ask for. */
 const DEGREE = /(?:^| )\S{0,2}(?:دبلوم|دبلومه|بكالوريوس|ليسانس|خريج\S{0,2}|متخرج\S{0,2}|كليه|معهد|موهل\S{0,2}|بدرس|دراسه|طالب\S?)(?: (?!و?(?:خبره|اشتغلت|شغال|كنت|عايز|عاوز|في|من)\S*)\S+){1,3}/gu;
+const ANY_WORK = /(?:^| )[وفبل]{0,2}(?:ال)?(?:اي|كل|حاجه|متاح\S*|موجود\S*|خلاص|لقمه|فارق\S*|يفرق\S*|مهم|غير\S+|تاني\S*)(?= |$)/u;
+const BARE_NO = /^(?:لا|مش|ولا|مفيش|مافيش|لا يوجد|غير موجود)(?: (?:حاجه|وظيفه|واحده|وظايف|يوجد|مناسب\S?|منهم|فيهم|دول)){0,3}$/u;
+const LIVES_IN = /(?:^| )(?:و|ف)?(?:انا (?:(?!مش )\S+ )?من|ساكن\S{0,2}|قاعد\S{0,2} في|عايش\S{0,2}|بيتي في|سكني)(?= \S)/u;
 export function planTurn(reading: Reading, at: Spot, text: string): Plan {
   // «عندي خبره في المخازن والبيع» came back once as a city and an age, and the work was asked again (Dec 26): what the rules heard under «بتشتغل إيه؟» stays.
   const heard = at.step === 'search' && !at.listed && ['tell', 'search'].includes(reading.act) && !reading.job && !reading.notWanted ? searchChoices(normalizeLoose(text).replace(DEGREE, ' ')).field : undefined;
-  const r: Reading = heard ? { ...reading, job: heard.roleId ?? heard.track } : reading;
+  // «بعيد جداً انا من اوسيم جيزه» came back as too far with no place, and the search stayed in the far one (Dec 26).
+  const from = !reading.place && ['other_jobs', 'tell', 'no'].includes(reading.act) && hear.tooFar(text) && LIVES_IN.test(normalizeLoose(text)) ? searchChoices(text).place?.governorate : undefined;
+  // «من غير خبره» under «خبرتك كام سنة؟» came back as any job at all, and the cleaner's job was gone (Dec 26).
+  const lost = reading.job === 'any' && at.works && !ANY_WORK.test(normalizeLoose(text));
+  const r: Reading = { ...reading, ...(lost ? { job: undefined } : {}), ...(heard ? { job: heard.roleId ?? heard.track } : {}), ...(from ? { place: from } : {}) };
   const own: Plan = { do: 'own' }, answer: Plan = { do: 'answer' }, words = (said: string, also = false): Plan => ({ do: 'words', text: said, also, agree: false });
   const wants = !!(r.job || r.place || r.home || r.notWanted), details = at.guided && (r.years !== undefined || r.age !== undefined || !!r.minSalary || !!r.licence), facts = wants || details;
   const search = (): Plan => ({ ...words(searchWords(r, at.guided) || 'عايز شغل', r.asks) as Extract<Plan, { do: 'words' }>, 
@@ -284,6 +293,8 @@ export function planTurn(reading: Reading, at: Spot, text: string): Plan {
   const justWork = (): Plan => menu ? words(COMMAND.another, r.asks) : at.fresh && (at.guided || grammar.routingIntent(text) === 'job') ? own : !at.guided && (at.fresh || at.picks === 2) ? words(COMMAND.search, r.asks) : answer;
   if (r.act === 'ask' && !wants && ABOUT_DATA.test(normalizeLoose(text))) return at.step === 'consent' || at.step === 'offer' ? words(DATA_QUESTION) : { do: 'data' };
   if (at.guided && (at.step === 'jobs' || at.listed !== undefined || menu) && hear.asksToWatch(text)) return own;
+  // «اكتب «بلّغني»» is what we told them to write: «بلغنى» was heard as «later», and they got «على راحتك» and no watch (twice on Dec 26).
+  if (at.guided && at.listed === 0 && hear.wantsWatch(text)) return own;
   // What they write as their CV or correct on the card is read from their own words.
   if (at.step === 'card') return r.act === 'ask' ? answer : own;
   if (at.step === 'data') return r.act === 'ask' ? answer : r.act === 'person' || r.act === 'linkedin' || r.act === 'later' ? words(COMMAND[r.act]) : own;
@@ -294,12 +305,15 @@ export function planTurn(reading: Reading, at: Spot, text: string): Plan {
     case 'tell': return facts && at.step !== 'offer' ? search() : at.fresh && !r.asks ? own : answer;
     case 'other_jobs': {
       // «إيه اللي مش مناسب؟» with its three answers is open, or the list itself.
-      const asked = !!at.listed && at.picks === 3, why = hear.tooFar(text) ? 'far' : hear.paysTooLittle(text) ? 'pay' : r.why;
+      const asked = !!at.listed && at.picks === 3, 
+        // «لا يوجد» came back with the reason of an earlier message, and the pay they had given was asked again.
+        why = hear.tooFar(text) ? 'far' : hear.paysTooLittle(text) ? 'pay' : BARE_NO.test(normalizeLoose(text).trim()) ? undefined : r.why;
       if (!wants && at.guided && why && (asked || at.step === 'jobs' || at.step === 'offer')) return why === 'hours' ? answer : words(asked && why === 'kind' ? 'نوع الشغل' : REASON[why], r.asks);
       return wants ? search() : at.step === 'jobs' || at.step === 'offer' ? words(COMMAND.other_jobs) : at.step === 'search' && !at.listed ? justWork() : answer;
     }
     // Only their own words refuse the analysis.
-    case 'no': return wants ? search() : at.step === 'consent' || at.fresh ? own : menu ? answer : words(COMMAND.no);
+    // «لا فى سوهاج» got «بالتوفيق»: a no with a place or a job in it is about the search.
+    case 'no': return wants ? search() : at.step === 'search' && !/(?:^| )(?:مش|بلاش|غير|ولا|م\S{2,}ش)(?= |$)/u.test(normalizeLoose(text)) && !!(searchChoices(text).field || searchChoices(text).place) ? own : at.step === 'consent' || at.fresh ? own : menu ? answer : words(COMMAND.no);
     case 'ask': return wants && at.step === 'search' ? search() : at.step === 'offer' && (grammar.asksHowToPay(text) || grammar.asksWhereToPay(text)) ? words(COMMAND.pay) : answer;
     case 'take': if (at.listed && r.pick && r.pick <= at.listed) return { ...words(String(r.pick), r.asks) as Extract<Plan, { do: 'words' }>, back: true };
     // falls through: the open question is about the jobs themselves

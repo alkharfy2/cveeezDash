@@ -212,6 +212,8 @@ export function translationRequest(text: string): boolean {
   return value.split(' ').length <= 8 && asks && !/(?:^| )(?:ال)?(?:cv|سيره|سي ?في)(?: |$)/u.test(value);
 }
 // Campaign 2026-12-22: «يعني ايه تحلل بياناتي ؟» asks what the consent means.
+/** «ابعت موافق على اى» asks what the yes is for. «موافق على أي شغل» does not. */
+export const agreesToWhat = (text: string): boolean => /(?:^| )(?:ا?وافق|موافق\S?) (?:علي|ل) ?(?:اي|ايه|ايش)(?: (?:بالظبط|يعني|طيب|بقي|كده))?$/u.test(normalizeLoose(text).replace(/[^\p{L}\p{N} ]/gu, ' ').trim());
 export function analysisQuestion(text: string): boolean {
   const value = normalizeLoose(text);
   return value.split(' ').length <= 8 && /(?:^| )(?:تحلل|تحليل|يحلل|بتحلل|هتحلل|تحللوا)(?: |$)/u.test(value)

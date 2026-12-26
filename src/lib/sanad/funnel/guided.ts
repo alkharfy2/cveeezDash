@@ -22,6 +22,7 @@ import { customerPlace, refusesPlace } from './customer-place';
 import * as say from './guided-copy';
 import * as hear from './guided-hear';
 import type { GuidedAsk, GuidedCv, GuidedJob, GuidedState } from './guided-state';
+import type { ReadingAct } from './reader';
 import { ANY_FIELD, anyWork, avoidsRole, chosenRoles, namedRoles, outsideCurrentFields, saysSearch, searchChoices, starter } from './job-search';
 import * as grammar from './grammar';
 import { askHash, type OpenAsk } from './open-ask';
@@ -71,6 +72,8 @@ export interface GuidedContext {
   closedJob(): string | null;
   /** The jobs a model read in this message that they do not want. */
   turnedDown(): Avoid | null;
+  /** What the model heard in this message, when it read it. */
+  readAs(): ReadingAct | null;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -104,6 +107,11 @@ export function createGuided(c: GuidedContext) {
   const next = (step: GuidedState['step'], one?: GuidedAsk): void => {
     const state = g(); state.step = step;
     if (one) state.ask = one; else delete state.ask;
+  };
+  /** «يا فندم انا مدير حركه سيارات» chose the job at «العالمية لبلاستيك السيارات» and got its price (Dec 26): a word of an ad is a choice only when the model heard no search in it. */
+  const picked = (text: string, jobs: readonly GuidedJob[]): ReturnType<typeof hear.pickedJob> => {
+    const pick = hear.pickedJob(text, jobs);
+    return pick && pick !== 'many' && !pick.digit && ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') ? null : pick;
   };
   const tell = (one: GuidedAsk): void => { g().told = [...new Set([...g().told ?? [], one])]; };
 
@@ -734,7 +742,7 @@ export function createGuided(c: GuidedContext) {
         const jobs = state.jobs ?? [], answerAr = aboutAds(text);
         if (hear.adQuestion(text) === 'payer') { ask(`${say.paysWhomAr(await c.offerTerms(), f())}\n\n${prompt()}`); return done(); }
         if (answerAr) { ask(`${answerAr}\n\n${prompt()}`); return done(); }
-        const pick = hear.pickedJob(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
+        const pick = picked(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
         if (unseen() && (pick || no || yes || choice !== null)) {
           if (heardWork(listen(text))) return searchAgain(text);
           if (early()) return true;
@@ -762,7 +770,10 @@ export function createGuided(c: GuidedContext) {
           if (pick === 1 && state.farther) { tooFarAway(); return done(); }
           next('why', pick === 1 ? 'place' : pick === 2 ? 'salary' : 'work'); ask(prompt()!); return done();
         }
-        return searchAgain(text);
+        if (await searchAgain(text)) return true;
+        // «ماشى» and «تمام» got «عايز المرتب يبدأ من كام؟» three times (Dec 26): a pay or a place nobody names does not hold the search back.
+        if (state.ask !== 'work' && (yes || hear.noMatter(text))) { if (yes && early()) return true; await advance('', true); return done(); }
+        return false;
       }
       case 'none':
         if (yes && state.nudge?.kind === 'watch') { c.reply(copy.CHAT_COURTESY); return done(); }
@@ -827,7 +838,7 @@ export function createGuided(c: GuidedContext) {
       if (yes && early()) return true;
       await toMethod(); return done();
     }
-    const pick = hear.pickedJob(text, jobs);
+    const pick = picked(text, jobs);
     if (pick && pick !== 'many') {
       // The job they chose, said again before the offer reached them.
       if ((pick.digit || pick.at === at) && early()) return true;

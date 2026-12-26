@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { normalizeDigits } from '@/lib/funnel/arabic';
 import { callStructured, type SanadEnv, type SanadLlmProvider } from '../llm/types';
+import { SAID_NO_FACT } from './copy';
 import { outsideCurrentFields, searchChoices } from './job-search';
 import { containsContact } from './scrub';
 
@@ -18,7 +19,7 @@ const MAX_ANSWER_CHARS = 480, MIN_ANSWER_CHARS = 8;
 export type SalesAnswerKind = 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | 'discount' | 'refund' | 'down' | 'rejected';
 /** Why the guard dropped a wording: a code for the trace, never the wording itself. */
 export type AnswerRejection = 'invalid_output' | 'form' | 'contact' | 'number' | 'site_or_secret' | 'competitor' | 'payment_method' | 'money_back' | 'not_ours'
-  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day' | 'field_closed' | 'not_searched';
+  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day' | 'field_closed' | 'not_searched' | 'later_promise';
 /** `invite` = after this answer the next natural step is to choose a duration; the code adds the line. `by` = the provider that worded it. */
 export interface SalesAnswer { kind: SalesAnswerKind; text: string; invite?: boolean; reason?: AnswerRejection; by?: string }
 export interface SalesQuestion {
@@ -145,6 +146,8 @@ const MONEY_BACK = new RegExp(String.raw`(?:^| )(?:${RETURNS} (?:[^\s،]+ ){0,2}
 const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', 'قسط', 'سترد', 'استرداد', 'استرجاع', '(?:قلل|نزل|خفض|نقص|رخص|ظبط)\\S* (?:\\S+ ){0,2}(?:ال)?(?:سعر|مبلغ|تمن)', 'سعر (?:اقل|خاص|مميز|مخصوص|احسن)', 'رجوع (?:ال)?(?:فلوس|مبلغ)', 'نص (?:ال)?(?:مبلغ|تمن|فلوس)', 'دفعتين', 'جزء من (?:ال)?(?:مبلغ|فلوس|تمن)',
   'اخر فرصه', '(?:اماكن|عرض|فتره) (?:\\S+ )?محدود', 'عرض (?:\\S+ ){0,3}(?:لحد|ينتهي|هينتهي|هيخلص)', '(?:الاف|مئات|عشرات) (?:من )?(?:ال)?(?:عملا|ناس|شباب|متقدم|شرك)',
   '(?:عملا|ناس) كتير (?:اشتغل|اتوظف|لقي)', 'شرك(?:ه|تنا) (?:(?!و|مش |نفسها )\\S+ ){0,2}(?:مسجل|مرخص|معتمد|رسمي|موثوق)', 'سجل تجاري', 'ترخيص'].join('|'), 'u');
+/** «هدوّر كل يوم عمل على شغل الأمن، ولو لقيت حاجة أوصّلهالك» to somebody with no subscription (Dec 26): nothing of ours does that before it. */
+const LATER_PROMISE = /(?:^| )[وف]?(?:انا )?(?:[هب]ن?|ا|ن|هفضل ا)دور\S*(?: (?!سند)\S+){0,3} (?:كل يوم|يوميا|باستمرار)(?= |$|[.،])|(?:^| )[وف]?(?:لو|لما|اول ما|بمجرد ما) (?:\S+ ){0,2}?(?:لقيت|الاقي|نلاقي|ينزل|نزل\S?|تنزل|ظهر\S?|يظهر|تظهر)(?: \S+){0,4}? \S{0,2}(?:[هاب]?[ان]?(?:بعت|وصل|بلغ|كلم|قول))\S*ك(?:م|وا)?(?= |$|[.،!])/u;
 /** «القرار يرجعلك» gives nothing back. */
 const THEIR_CALL = /(?:^| )[وف]?(?:ال)?(?:قرار|اختيار|راي|امر|كلمه)[،,]? (?:(?!\S*(?:فلوس|مبلغ|جنيه))\S+ ){0,2}?\S*رجع\S*/gu;
 /** «أي حد بيقولك وظيفة مضمونة يبقى نصاب» warns about a promise; it makes none. */
@@ -323,6 +326,7 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   // An address the model made up or a secret nobody here asks for; «Node.js» is a job title.
   if (SECRET.test(fold(checked)) || (fold(checked).match(DOMAIN) ?? []).some(name => !jobs.includes(name.toLowerCase()))) return rejected('site_or_secret');
   // Before the offer nothing is sold: the subscription and its price only for a question about money.
+  if (early && LATER_PROMISE.test(fold(checked)) && !/اشتراك|تشترك|اشترك/u.test(fold(checked))) return rejected('later_promise');
   if (early && (/جنيه/u.test(checked) && !ABOUT_MONEY.test(fold(input.question)) && !ABOUT_PAY.test(fold(input.question)) || /(?:^| )\S{0,3}(?:اشتراك|تشترك|اشترك)/u.test(fold(checked)) && !ABOUT_MONEY.test(fold(input.question)) && !AFRAID.test(fold(input.question)))) return rejected('price');
   if (early && CONSIDERED.test(fold(checked))) return rejected('not_searched');
   for (const sentence of fold(checked).split(/[.!؟?\n]/u)) {
@@ -358,7 +362,7 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
 }
 
 /** #176: before the offer nothing is sold, and most of what they write is about themselves: silence on it is what made people write it three times. */
-const EARLY = 'One or two short sentences, 25 words together at most, the way a friend types on the phone. When they asked nothing and only told you something about themselves, their situation or what does not suit them, use kind answer too: react to that very thing in one sentence. Never say their message back to them («فهمت إنك…», «الكلام اللي بتقوله»), and leave alone a word you are not sure of. JOBS that say nothing about what they ask: the post does not say it, never «مكتوب إن». '
+const EARLY = 'One or two short sentences, 25 words together at most, the way a friend types on the phone. When they asked nothing and only told you something about themselves, their situation or what does not suit them, use kind answer too: react to that very thing in one sentence. Never say their message back to them («فهمت إنك…», «الكلام اللي بتقوله»), and leave alone a word you are not sure of. JOBS that say nothing about what they ask: the post does not say it, never «مكتوب إن», nor that they fit women, an age or a certificate. Never promise to search every day, or to write when a job comes: one free search runs when they write a work and a place. '
   + 'This is how you sound, so write your own like these: «بدون مؤهل» → «ولا يهمك، بدوّرلك بشغلك وخبرتك.» «بقالي ٦ شهور قاعد» → «٦ شهور مدة صعبة، ربنا يفرجها عليك.» «لازم أرجع قبل ٤ عشان العيال» → «ربنا يخليهملك 🙏 المواعيد بتحددها كل شركة في إعلانها.» «المرتب ده ميعيشش» → «عندك حق، ده قليل على مصاريف الأيام دي.» «فيها تأمينات؟» → «الإعلان مش كاتب حاجة عن التأمينات، اسأل الشركة عنها قبل ما توافق.» «بفلوس؟» → «الترشيحات الأولى مجانًا. لو حبيت أدوّرلك كل يوم، ده اشتراك اختياري، وأقله أسبوع تجربة بـ… جنيه.» '
   + 'Do not mention the subscription, a price or paying unless they asked about money. The search uses the work, the years and the place they write, and nothing else: never say that their situation, hours, children, housing, transport or pay changes what it looks for or shows; those are whatever each post says. If they ask who reads their messages: an AI model reads them so that Sanad understands and answers, and writing «مش عايز ذكاء اصطناعي» stops that. The program repeats the open question under your answer: ask nothing yourself, and never tell them to send their work, their years or their place.';
 const STEPS: Record<SalesQuestion['step'], string> = {
@@ -369,11 +373,18 @@ const STEPS: Record<SalesQuestion['step'], string> = {
   jobs: `They see the free suggestions in JOBS and were asked which one suits them. Nothing was sold yet: how to apply comes after they choose one. Money, pay and distance in their message are about these jobs. ${EARLY}`,
   consent: `They were asked whether they agree that their details or CV are analysed for the free check. The yes covers all of this: AI reads their details or CV and they are stored on servers abroad, jobs are sent to them on WhatsApp, and their file and number may be sent to companies that hire. Tell them the parts they ask about and stop there: add no sentence about other uses, leave out «بس» and «فقط», and never say that they agreed. ${EARLY}`,
 };
+/** After a «لا» nobody hears the price again unless they ask (owner, #115). True, so it may be sent, but another wording is better. */
+const sellsAfterNo = (text: string, input: SalesQuestion): boolean => input.customer.includes(SAID_NO_FACT) && !ABOUT_MONEY.test(fold(input.question)) && /جنيه|تجرب|تبدا ب|ابعت 1/u.test(fold(text));
 const STEPS_EARLY = new Set<SalesQuestion['step']>(['search', 'jobs', 'consent']);
 const WHY_STOPPED: Partial<Record<AnswerRejection, string>> = {
-  number: 'it had a number that is not in FACTS, CUSTOMER or JOBS', price: 'it spoke of the subscription or a price and they did not ask about money', free: 'it called something free in a way FACTS do not',
+  number: 'it had a number that is not in FACTS, CUSTOMER or JOBS; leave such a number out, also one that they wrote and you deny', price: 'it spoke of the subscription or a price and they did not ask about money, or it gave a price that is not ours', free: 'it put مجاني beside the week, the month or the subscription, even to deny it; only the first suggestions and the first CV check are called free',
   promise: 'it used the words of a promise (مضمون, أكيد هتشتغل), even to deny it', not_searched: 'it said that hours, housing, transport or pay are taken into account in the search', privacy: 'it said something about their data that the yes does not cover',
   form: 'it was too long, too short or not plain Arabic', competitor: 'it named another company or site',
+  staff_only: 'it named paying together with being hired or working, or said that money arrived, that a subscription runs or how soon a person answers; when they ask to pay after they are hired, say only that the subscription is paid before the search starts and what it pays for',
+  later_promise: 'it promised to search every day or to write to them later, which only the subscription has',
+  after_work: 'it tied paying to being hired; say only that the subscription is paid before the search starts and what it pays for',
+  not_ours: 'it used a word like خصم, يتخصم, تقسيط, استرداد, عرض محدود or ترخيص, even to say no to it; say the same without any such word', money_back: 'it spoke of money going back to them, even to deny it', payment_method: 'it named a way to pay, and the code sends those',
+  contact: 'it had a phone number or an address', field_closed: 'it said that a field is closed which is open', jobs_a_day: 'it promised a number of jobs a day',
 };
 export async function answerCustomer(deps: { providers: readonly SanadLlmProvider[]; env?: SanadEnv }, input: SalesQuestion,
   opts: { dataClass: 'customer' | 'public'; splitKey?: string; timeoutMs?: number }, again?: string): Promise<SalesAnswer> {
@@ -396,7 +407,12 @@ export async function answerCustomer(deps: { providers: readonly SanadLlmProvide
   const { kind, textAr, invite } = result.value, by = result.attempts.at(-1)?.provider;
   if (kind !== 'answer') return { kind, text: '', by };
   const review = reviewAnswer(textAr ?? '', input);
-  // Before the offer a stopped answer leaves them with the same question again, so the model hears why and writes it once more.
-  if ('rejected' in review && !again && STEPS_EARLY.has(input.step)) return answerCustomer(deps, input, { ...opts, timeoutMs: 8_000 }, WHY_STOPPED[review.rejected] ?? 'it said something that is not in FACTS');
+  // A stopped answer leaves them with «ممكن تكتبها بطريقة تانية؟» under a clear question (Dec 26: «ادفع لما اتقبل في الوظيفه صح»), so the model hears why and writes it once more.
+  // An «x» was asked for twice above already.
+  const why = 'rejected' in review ? WHY_STOPPED[review.rejected] ?? 'it said something that is not in FACTS' : sellsAfterNo(review.text, input) ? 'they said no already and did not ask about money: name no price, no trial and no way to start' : null;
+  if (why && !again && (textAr ?? '').trim().length >= MIN_ANSWER_CHARS) {
+    const second = await answerCustomer(deps, input, { ...opts, timeoutMs: 8_000 }, why);
+    if (second.kind !== 'down' && !('text' in review && second.kind === 'rejected')) return second;
+  }
   return 'text' in review ? { kind, text: review.text, invite: invite !== false, by } : { kind: 'rejected', text: '', reason: review.rejected, by };
 }
