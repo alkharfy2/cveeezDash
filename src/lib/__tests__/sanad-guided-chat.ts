@@ -79,7 +79,7 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
     async send(kind: InboundKind, text = '', over: object = {}) { clock += 60_000; return (await run(message(kind, text, over))).text; },
     /** Typed before the last question reached them. */
     async sayUndelivered(text: string) { clock += 60_000; return (await run(message('text', text), false)).text; },
-    async input(input: FunnelInput) { return run(input); },
+    async input(input: FunnelInput, deliver = true) { return run(input, deliver); },
     async activate() { clock += 60_000; return (await run({ kind: 'activated', activationId: `a${++id}`, atMs: clock, by: 'staff', endsAtMs: null, startsWithFirstList: true } as FunnelInput)).text; },
     async tick() { return (await run({ kind: 'retry_due', retryId: `r${++id}`, atMs: clock })).text; },
     message, copy,

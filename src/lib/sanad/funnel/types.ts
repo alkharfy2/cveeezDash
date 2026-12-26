@@ -466,9 +466,9 @@ export interface FunnelState {
   guided?: GuidedState | null;
   /** #176: a model reads what they write from the first message, and the first message says so. Chosen when the chat starts, like `style`; without it only after the consent. */
   reads?: true;
-  /** When that line went out. */
+  /** When a message with that line reached them (`noticePatch`). Until Dec 26, 2026: when it was written. */
   readsToldAtMs?: number;
-  /** #177: that line said that voice notes are heard as well, so they are, before the consent too. */
+  /** #177: that line says that voice notes are heard as well, so they are once it has reached them, before the consent too. */
   hears?: true;
   /** The ones heard before the consent, for the day's limit. */
   voices?: { sinceMs: number; count: number };

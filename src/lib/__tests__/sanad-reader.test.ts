@@ -162,6 +162,12 @@ async function firstMessage() {
   const ad = chat({ style: 'classic', reads: true, reader: () => null }), search = await ad.say('بدوّر على شغل');
   assert.ok(search.startsWith(`${copy.HELLO}\n${NOTICE}\n\n`) && copy.isSearchPrompt(search), search);
   // The jobs in the very first answer still carry the consent notice, and the queue knows its question.
+  // Dec 26: 4 of 153 wrote again within seconds, the first reply was dropped for the newer one, and nobody ever told them. Every reply says it until one arrives, then none does.
+  for (const style of ['guided', 'classic'] as const) for (const lines of [['السلام عليكم', 'بدوّر على شغل', 'كاشير، 3 سنين، الجيزة'], ['عايز شغل محاسب في القاهرة', 'ممكن اعرف التفاصيل', 'بكام']]) {
+    const c = chat({ style, reads: true, reader: () => null }), plain = chat({ style });
+    for (const line of lines.slice(0, 2)) { const got = await c.sayUndelivered(line); has(got, NOTICE); assert.equal(c.state.readsToldAtMs, undefined); assert.equal(copy.withoutAiNotice(got).replace(copy.HELLO + '\n', copy.HELLO + ' '), (await plain.sayUndelivered(line)).replace(copy.HELLO + '\n', copy.HELLO + ' ')); }
+    has(await c.say(lines[2]), NOTICE); assert.equal(c.state.readsToldAtMs, c.now); lacks(await c.say(lines[2]), NOTICE); lacks(await c.say('بكام'), NOTICE);
+  }
   const jobs = await chat({ style: 'classic', reads: true, reader: () => null, jobs: [[job(1)]] }).say('عايز شغل محاسب في القاهرة'); has(jobs, `${copy.HELLO}\n${NOTICE}\n\n`); assert.ok(consentNoticeVersion(jobs)); assert.equal(openAsk(jobs)?.topic, 'consent');
   // A first message handed to the team still says it, at its end. A stop and an erasure say nothing more.
   assert.ok((await chat({ reads: true, reader: () => null }).say('عايز أعمل CV')).endsWith(NOTICE)); for (const text of ['وقف', 'امسح بياناتي']) lacks(await chat({ reads: true, reader: () => null }).say(text), NOTICE);
@@ -362,14 +368,16 @@ async function heardFromTheStart() {
     assert.equal(count(spoken, 'transcribe'), 3); assert.equal(spoken.state.hears, true); assert.equal(spoken.state.voices?.count, 3); assert.equal(spoken.events.filter(name => name === 'voice_heard').length, 3); assert.equal(spoken.state.consent, null);
     const first = chat({ style, reads: true, voice }), note = (id: string, over: object = {}): FunnelInput => { first.wait(60_000); return { kind: 'inbound', adLead: false, message: { id, atMs: first.now, kind: 'voice', text: '', file: { fileId: id, mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 }, ...over } }; };
     // The very first message is a voice note: nobody has told them yet, so it gets the first message, and the next one is heard once that has arrived.
-    next = 'كاشير، 3 سنين، الجيزة'; const told = await first.input(note('note1')); has(told.text, NOTICE); lacks(told.text, 'مش بقدر'); lacks(told.text, copy.WRITE_PLEASE); assert.equal(count(first, 'transcribe'), 0);
-    has((await first.input(note('note2'))).text, 'كتب'); assert.equal(count(first, 'transcribe'), 0, 'the first message has not arrived');
-    const turn = await first.input(note('note3', { lastShownAtMs: first.now })); assert.equal(count(first, 'transcribe'), 1); assert.deepEqual(turn.result.purgeFileIds, ['note3']);
+    next = 'كاشير، 3 سنين، الجيزة'; const told = await first.input(note('note1'), false); has(told.text, NOTICE); lacks(told.text, 'مش بقدر'); lacks(told.text, copy.WRITE_PLEASE); assert.equal(count(first, 'transcribe'), 0);
+    const second = (await first.input(note('note2'))).text; has(second, 'كتب'); has(second, NOTICE); assert.equal(count(first, 'transcribe'), 0, 'the first message has not arrived');
+    // Sent before the message that says so arrived, read after it: not heard either.
+    const early = note('early'); (early as { message: { atMs: number } }).message.atMs = first.state.readsToldAtMs! - 1; await first.input(early); assert.equal(count(first, 'transcribe'), 0);
+    const turn = await first.input(note('note3')); assert.equal(count(first, 'transcribe'), 1); assert.deepEqual(turn.result.purgeFileIds, ['note3']);
     // Nobody hears it better a second time: a recording that failed is not kept either.
-    next = null; assert.deepEqual((await first.input(note('note4', { lastShownAtMs: first.now }))).result.purgeFileIds, ['note4']);
+    next = null; assert.deepEqual((await first.input(note('note4'))).result.purgeFileIds, ['note4']);
     // A person who is told and leaves the chat with Sanad needs the words, not the recording.
     const asks = chat({ style, reads: true, voice }); await asks.say(hello); next = 'عايز أكلم موظف'; asks.wait(60_000);
-    const call = await asks.input({ kind: 'inbound', adLead: false, message: { id: 'v9', atMs: asks.now, lastShownAtMs: asks.now - 1, kind: 'voice', text: '', file: { fileId: 'note9', mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 } } }); assert.deepEqual(call.result.purgeFileIds, asks.state.owner === 'human' ? [] : ['note9']);
+    const call = await asks.input({ kind: 'inbound', adLead: false, message: { id: 'v9', atMs: asks.now, kind: 'voice', text: '', file: { fileId: 'note9', mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 } } }); assert.deepEqual(call.result.purgeFileIds, asks.state.owner === 'human' ? [] : ['note9']);
     // Told before Dec 26 that only typed messages are read, not told at all, or a no since then: not heard before the consent.
     const old = chat({ style, reads: true, voice }); await old.say('السلام عليكم'); delete old.state.hears; await heard(old, 'كاشير'); assert.equal(count(old, 'transcribe'), 0);
     const never = chat({ style, voice }); await heard(never, 'كاشير'); assert.equal(count(never, 'transcribe'), 0);

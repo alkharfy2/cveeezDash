@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query, type Transaction } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import type { OpenAsk } from './open-ask';
-import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
+import { questionDispatchPatch, resentQuestion, noticeCovers, noticePatch } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import * as copy from './copy';
@@ -169,6 +169,10 @@ export async function commitTurn(db: Firestore, input: {
     for (const key of ['processingNotice', 'cardQuestion'] as const) {
       const q = doc.state[key], next = input.state[key];
       if ((q?.sentAtMs ?? q?.firstSentAtMs) != null && next?.atMs === q!.atMs && next.inboundId === q!.inboundId && (next.index ?? 0) === (q!.index ?? 0)) input.state[key] = q;
+    }
+    // So did the message that tells them a model reads what they write.
+    if (doc.state.readsToldAtMs != null && input.state.readsToldAtMs == null && input.state.reads && !input.rotateSubject) {
+      input.state.readsToldAtMs = doc.state.readsToldAtMs; if (doc.state.hears) input.state.hears = true;
     }
     // The previous copy of the same notice went out while this turn was asking it again: its delivery still counts.
     const notice = doc.state.processingNotice, again = input.state.processingNotice, delivered = notice?.firstSentAtMs ?? notice?.sentAtMs;
@@ -454,6 +458,7 @@ export async function commitTurn(db: Firestore, input: {
     if (doc.transport === 'sim') (input.replies ?? []).forEach((reply, index) => {
       const patch = questionDispatchPatch(input.state, input.inboundId ?? `evt${input.nowMs}`, index, input.nowMs,
         `sim_${input.inboundId ?? input.nowMs}_${index}`, reply.kind === 'text' ? reply.text : undefined);
+      if (reply.kind === 'text' && noticePatch(input.state, reply.text, input.nowMs)['state.readsToldAtMs']) input.state.readsToldAtMs = input.nowMs;
       if (patch['state.master.interview.question'] && input.state.master?.interview) {
         input.state.master.interview.question = patch['state.master.interview.question'];
         if (patch['state.master.offered']) input.state.master.offered = patch['state.master.offered'];

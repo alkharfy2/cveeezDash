@@ -1,10 +1,10 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
-import { questionDispatchPatch } from '../funnel/question-dispatch';
-import { decideReply, SENT_KEPT, type OpenAsk, type SentAsk } from '../funnel/open-ask';
+import { noticePatch, questionDispatchPatch } from '../funnel/question-dispatch';
+import { decideReply, SENT_KEPT, sentHash, withoutNotice, type OpenAsk, type SentAsk } from '../funnel/open-ask';
 import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 import { planListSent } from '../plans/store';
 import { searchStep } from '../funnel/guided-copy';
-import { isRoutingQuestion, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
+import { AI_NOTICE, isRoutingQuestion, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -169,9 +169,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const proofRef = db.collection('sanad_conversations').doc(entry.convId);
       const proofDoc = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data() : null, proofState = proofDoc?.state;
       if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
-      if (proofState && !entry.askDropped) {
-        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text,
-          sameSubject(entry, proofDoc!));
+      if (proofState) {
+        const proof = { ...noticePatch(proofState, entry.text, deps.now(), sameSubject(entry, proofDoc!)),
+          ...(entry.askDropped ? {} : questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text,
+            sameSubject(entry, proofDoc!))) };
         if (Object.keys(proof).length) tx.update(proofRef, proof);
       }
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
@@ -480,10 +481,13 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const current = entrySnap.data();
             // One live question (Dec 26: «دوس موافق» three times after the yes). Every answer leaves; a question only while it is the one to ask.
             let dropped: SanadOutboxEntry['askDropped'], rest: string | null = null, proof: SentAsk | null = null, newerMessage = false;
+            // The first reply told them that a model reads what they write, after this one was written: once is enough.
+            const funnel = !reason && entry.text.includes(AI_NOTICE) ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data() : null;
+            const bare = funnel && sameSubject(entry, funnel) && (funnel.state?.readsToldAtMs ?? 0) > entry.createdAtMs ? withoutNotice(entry) : null;
             if (!reason && asks) {
               const later = (queuedSnap?.docs ?? []).map(d => ({ ...d.data(), id: d.id }) as SanadOutboxEntry)
                 .filter(other => other.kind === 'reply' && other.turnKey !== entry.turnKey && compare(entry, other) < 0);
-              const decision = decideReply(entry, triggerAtMs, later, sanad?.sent ?? []);
+              const decision = decideReply({ ...entry, ...bare }, triggerAtMs, later, sanad?.sent ?? []);
               if (decision.send === 'rest') {
                 proof = decision.proof; rest = decision.text;
                 if (decision.dropped === 'copy') reason = 'duplicate_prompt';
@@ -519,10 +523,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               tx.update(refFor(entry), { status: 'queued', lease: null, reason: 'newer_message' });
               return { held: true };
             }
-            const cut = rest !== null && dropped ? { text: rest, askDropped: dropped } : null;
+            const cut: Pick<SanadOutboxEntry, 'text' | 'ask' | 'askDropped'> | null = rest !== null && dropped ? { text: rest, askDropped: dropped } : bare;
             if (cut) {
               proveQuestion();
-              tx.update(refFor(entry), { ...cut, ask: FieldValue.delete(), ...(final ? { status: 'queued', lease: null, reason: 'question_dropped' } : {}) });
+              tx.update(refFor(entry), { ...cut, ask: cut.ask ?? FieldValue.delete(), ...(final ? { status: 'queued', lease: null, reason: 'question_dropped' } : {}) });
               if (final) { releaseReservation(); return { held: true, cut }; }
             }
             const haltedUntilMs = sanadHealthUntil(health);
@@ -593,7 +597,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               await masterDeliveryLost(db, entry.convId, entry.document.masterReview, deps.now());
             }
           }
-          if (result && 'cut' in result && result.cut) { Object.assign(entry, result.cut); delete entry.ask; again = final; }
+          if (result && 'cut' in result && result.cut) { Object.assign(entry, result.cut); if (!result.cut.ask) delete entry.ask; again = final; }
           if (result && 'held' in result) held = true;
           return result && 'conversation' in result && result.conversation ? { conversation: result.conversation, dryRun: result.dryRun, providerHold: result.providerHold } : null;
         }
@@ -727,7 +731,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
           const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
           const [entrySnap, conversation, funnelSnap, ackSnap, sessionSnap] = await Promise.all([tx.get(refFor(entry)), tx.get(gatewayFor(entry)),
-            review || entry.masterReminderId || entry.kind === 'reply' ? tx.get(funnelRef) : null, ackRef ? tx.get(ackRef) : null, tx.get(sessionRef)]);
+            review || entry.masterReminderId || entry.kind === 'reply' || entry.text.includes(AI_NOTICE) ? tx.get(funnelRef) : null, ackRef ? tx.get(ackRef) : null, tx.get(sessionRef)]);
           const current = entrySnap.data();
           if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
           const funnel = funnelSnap?.data() ?? null;
@@ -775,6 +779,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) },
               ...(funnel.state.master.deliveryLost ? { 'state.master.deliveryLost': FieldValue.delete() } : {}) });
           }
+          const told = funnel?.state ? noticePatch(funnel.state, entry.text, deps.now(), sameSubject(entry, funnel)) : {};
+          if (Object.keys(told).length) tx.update(funnelRef, told);
           if (funnel?.state && !entry.askDropped && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
               providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text,
@@ -786,7 +792,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           if (conversation.exists) tx.update(gatewayFor(entry), {
             'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
             'sanad.lastConfirmedHash': textHash(entry.text), 'sanad.lastConfirmedAtMs': deps.now(),
-            'sanad.sent': [...(conversation.data()?.sanad as GatewaySanadField | undefined)?.sent ?? [], { h: textHash(entry.text), atMs: deps.now(),
+            'sanad.sent': [...(conversation.data()?.sanad as GatewaySanadField | undefined)?.sent ?? [], { h: sentHash(entry.text), atMs: deps.now(),
               ...(entry.subjectId ? { subjectId: entry.subjectId } : {}), ...(entry.ask ? { ask: entry.ask } : {}),
               ...(providerMessageId ? { ref: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } satisfies SentAsk].slice(-SENT_KEPT),
           });
