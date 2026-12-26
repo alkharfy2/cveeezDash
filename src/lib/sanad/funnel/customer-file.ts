@@ -10,7 +10,7 @@ import type { FunnelState } from './types';
 
 export interface CustomerFile {
   /** The last things both sides said, oldest first; phones, e-mails and links are taken out. */
-  talk: { by: 'customer' | 'sanad'; text: string; atMs: number }[];
+  talk: { by: 'customer' | 'sanad'; text: string; atMs: number; /** The length and a sum of a message of ours that is kept shortened. */ whole?: string }[];
   /** One line each, in Arabic, newest last. */
   notes: string[];
   /** Readings used in the current 24 hours. */
@@ -20,14 +20,20 @@ export interface CustomerFile {
 }
 const MAX_TALK = 14, MAX_NOTES = 10, THEIR_CHARS = 260, OUR_HEAD = 170, OUR_TAIL = 150;
 /** A long message of ours: how it began and the question it ended with. */
-function shorten(text: string): string {
+function inTalk(text: string): { text: string; whole?: string } {
   const flat = scrubContacts(text.replace(/\s+/gu, ' '));
-  return flat.length <= OUR_HEAD + OUR_TAIL ? flat : `${flat.slice(0, OUR_HEAD).trim()} … ${flat.slice(-OUR_TAIL).trim()}`;
+  if (flat.length <= OUR_HEAD + OUR_TAIL) return { text: flat };
+  return { text: `${flat.slice(0, OUR_HEAD).trim()} … ${flat.slice(-OUR_TAIL).trim()}`, whole: `${flat.length}.${[...flat].reduce((sum, char) => (sum * 31 + char.codePointAt(0)!) % 2_147_483_647, 7)}` };
+}
+/** Is this, word for word, the last thing we said to them? */
+export function saidLast(file: CustomerFile | null | undefined, text: string): boolean {
+  const last = file?.talk.filter(({ by }) => by === 'sanad').at(-1), now = inTalk(text);
+  return !!last && last.text === now.text && last.whole === now.whole;
 }
 export function fileTurn(file: CustomerFile | null | undefined, said: string | null, replies: readonly string[], atMs: number): CustomerFile {
   const talk = [...file?.talk ?? []], theirs = said?.trim() ? scrubContacts(said).slice(0, THEIR_CHARS) : '';
   if (theirs) talk.push({ by: 'customer', text: theirs, atMs });
-  for (const text of replies) if (text.trim()) talk.push({ by: 'sanad', text: shorten(text), atMs });
+  for (const text of replies) if (text.trim()) talk.push({ by: 'sanad', ...inTalk(text), atMs });
   return { ...(file ?? { notes: [] }), talk: talk.slice(-MAX_TALK) };
 }
 /** Words every second note has: two notes that share only these are not the same. */

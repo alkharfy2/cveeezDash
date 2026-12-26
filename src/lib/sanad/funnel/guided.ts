@@ -140,7 +140,7 @@ export function createGuided(c: GuidedContext) {
       case 'confirm': return say.confirmPromptAr(f());
       case 'jobs': return say.jobsPromptAr(state.jobs?.length ?? 0, !!state.farther, f());
       case 'why': return state.ask === 'place' ? say.askOtherPlaceAr(f()) : state.ask === 'salary' ? say.askSalaryAr(f()) : state.ask === 'work' ? say.askOtherWorkAr(f()) : say.whyPromptAr(f());
-      case 'none': return say.nonePromptAr(f());
+      case 'none': return say.nonePromptAr(f(), g().nudge?.kind === 'watch');
       case 'offer': return say.offerPromptAr(f());
       case 'plans': return say.plansPromptAr(f());
       case 'method': return s().stage === 'refused' ? say.refusedPromptAr(f()) : say.methodPromptAr(f());
@@ -701,8 +701,14 @@ export function createGuided(c: GuidedContext) {
       case 'closed': {
         const h = listen(text);
         if (h.field || h.any) { apply(h, text); await advance('', false); return done(); }
-        const said = normalizeLoose(text), pick = choice ?? (/شبكه|مواهب|سجل/u.test(said) ? 1 : grammar.saysOnlyCv(text) || /سيره/u.test(said) ? 2 : /لينك|linked/iu.test(said) ? 3 : grammar.anotherField(text) || /مجال تاني|شغل تاني/u.test(said) ? 4 : null);
-        if (pick === null || pick > 4) return false;
+        const said = normalizeLoose(text), pick = choice ?? (/شبكه|مواهب|سجل/u.test(said) ? 1 : grammar.saysOnlyCv(text) || /سيره/u.test(said) ? 2 : /لينك|linked/iu.test(said) ? 3 : grammar.anotherField(text) || /مجال تاني|شغل تاني/u.test(said) ? 4
+          // Nothing is searched for them here, so what tells them later is the network the companies look in.
+          : hear.asksToWatch(text) ? 1 : null);
+        // The same trade in other words («مبيض محارة ونقاش», «مبيض محارة») is nothing new: the menu is not sent again for it.
+        if (pick === null && h.closed && !hear.sameTrade(h.closed, state.closed ?? '')) { apply({ ...h, closed: undefined }, text); toClosed(h.closed); return done(); }
+        // «انا في القليوبية», «٨ آلاف على الأقل» got «اكتب رقم الاختيار من 1 لـ4» time after time, and the city was asked again later: it is kept, and the next question is the work.
+        if (pick === null) { apply(h, text); if (nothingNew()) return false; ask(say.askOtherWorkAr(f())); return done(); }
+        if (pick > 4) return false;
         if (choice && early()) return true;
         if (pick === 1) { c.event('talent_offered'); next('ask', 'work'); ask(say.talentAr(f())); return done(); }
         if (pick < 4) { await order(pick === 2 ? 'cv' : 'linkedin'); return true; }
@@ -759,7 +765,8 @@ export function createGuided(c: GuidedContext) {
         return searchAgain(text);
       }
       case 'none':
-        if (hear.wantsWatch(text) || yes) { watch(); return done(); }
+        if (yes && state.nudge?.kind === 'watch') { c.reply(copy.CHAT_COURTESY); return done(); }
+        if (hear.wantsWatch(text) || hear.asksToWatch(text) || yes) { watch(); return done(); }
         return searchAgain(text);
       case 'offer': return atOffer(text, choice, yes, done);
       case 'plans': {

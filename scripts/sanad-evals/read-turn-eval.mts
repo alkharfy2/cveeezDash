@@ -24,7 +24,7 @@ export const READ_TURN_TASK = 'sanad.read-turn';
 export const PASS_RATE = 0.9;
 export const RECEIPT_PATH = 'scripts/sanad-evals/receipts/read-turn.json';
 
-const PLACES = ['first', 'search', 'jobs', 'why', 'consent', 'offer', 'paying', 'data', 'card'] as const;
+const PLACES = ['first', 'search', 'jobs', 'why', 'menu', 'consent', 'offer', 'paying', 'data', 'card'] as const;
 type Place = (typeof PLACES)[number];
 const id = z.string().regex(/^[a-z-]+$/), critical = z.literal(true).optional(), ids = z.array(z.string()).min(1);
 /** A fact that is not listed is not judged; null = the message does not say it, so a value is wrong. */
@@ -47,6 +47,7 @@ const SCREEN: Record<Place, Omit<ReaderInput, 'message'>> = {
   search: { step: READ_STEPS.search, file: [], jobs: [], talk: HELLO, question: ASK },
   jobs: { step: READ_STEPS.jobs, file: KNOWN, jobs: JOBS, talk: LISTED, question: 'لو في وظيفة مناسبة ليك، اكتب رقمها. لو مفيش، اكتب «ولا وظيفة».' },
   why: { step: READ_STEPS.search, file: KNOWN, jobs: JOBS, talk: [...LISTED, 'customer: ولا وظيفة', 'Sanad: إيه اللي مش مناسب؟ 1️⃣ المكان 2️⃣ المرتب 3️⃣ نوع الشغل'], question: 'إيه اللي مش مناسب؟ 1️⃣ المكان 2️⃣ المرتب 3️⃣ نوع الشغل' },
+  menu: { step: READ_STEPS.search, file: ['الخبرة: 20 سنة'], jobs: [], talk: [...HELLO, 'customer: مبيض محارة ٢٠ سنة', 'Sanad: للأسف «مبيض محارة» لسه مش عندي. تقدر تختار واحدة من دول: 1️⃣ تسجّل مجانًا في شبكة مواهب CVeeez 2️⃣ نعملك سيرة ذاتية (CV) 3️⃣ نعملك حساب LinkedIn 4️⃣ أدوّرلك على شغل في مجال تاني'], question: 'اكتب رقم الاختيار من 1 لـ4.' },
   consent: { step: READ_STEPS.consent, file: KNOWN, jobs: [], talk: LISTED, question: 'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي، ويبعتلك وظايف على واتساب، ويبعت ملفك ورقمك لشركات بتوظّف؟ 1️⃣ موافق 2️⃣ مش موافق' },
   offer: { step: READ_STEPS.offer, file: KNOWN, jobs: [], talk: [...LISTED, 'customer: 1', `Sanad: ${PRICE}`], question: PRICE },
   paying: { step: READ_STEPS.offer, file: KNOWN, jobs: [], talk: [`Sanad: ${PRICE}`, 'customer: 1', 'Sanad: (the ways to pay)'], question: PAY },
@@ -104,7 +105,7 @@ export async function evaluate(providers: readonly SanadLlmProvider[], all = loa
   const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1]?.split(',') : null, asked = <T extends { id: string }>(list: T[]) => only ? only.flatMap(one => list.filter(c => c.id === one)) : list;
   let micro = 0, cached = 0, prompt = 0;
   const metered = (keep: (raw: unknown) => void = () => {}) => providers.map((p): SanadLlmProvider => ({ ...p, async structured(req) {
-    const answer = await p.structured(req), tariff = findTariff(p.id, p.model, Date.now());
+    const answer = await p.structured(req).catch(error => { keep(String(error)); throw error; }), tariff = findTariff(p.id, p.model, Date.now());
     if (answer?.usage && tariff?.kind === 'llm') { micro += llmActualMicroUsd(answer.usage, tariff) ?? 0; cached += answer.usage.cachedInputTokens ?? 0; prompt += answer.usage.inputTokens; }
     keep(answer?.json);
     return answer;
@@ -112,10 +113,11 @@ export async function evaluate(providers: readonly SanadLlmProvider[], all = loa
   const jobs: (() => Promise<Omit<ReadRow, 'ms'>>)[] = [
     ...asked(all.messages).map(c => async () => {
       // The reader asks Claude alone, so the recorder that counts the calls before the run stands in for it.
-      const claude = metered().map((p): SanadLlmProvider => p.id === 'offline-plan' ? { ...p, id: 'anthropic' } : p), read = () => readMessage({ providers: claude, env: process.env }, readerInput(c), { dataClass: 'public' });
+      let raw: unknown;
+      const claude = metered(json => { raw = json; }).map((p): SanadLlmProvider => p.id === 'offline-plan' ? { ...p, id: 'anthropic' } : p), read = () => readMessage({ providers: claude, env: process.env }, readerInput(c), { dataClass: 'public' });
       // The run itself crowds the budget ledger, so a reading that came too late is asked once more: this judges the prompt, not the queue.
       const reading = await read() ?? await read();
-      return { id: c.id, critical: !!c.critical, ...gradeReading(c, reading), q: c.msg, text: JSON.stringify(reading) };
+      return { id: c.id, critical: !!c.critical, ...gradeReading(c, reading), q: c.msg, text: JSON.stringify(reading), ...(reading ? {} : { raw: JSON.stringify(raw ?? null).slice(0, 1_000) }) };
     }),
     ...asked(all.answers).map(c => async () => {
       let raw: unknown;
