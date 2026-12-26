@@ -232,8 +232,12 @@ export const wantsNone = (text: string): boolean => {
     && (otherJobs(text) && !searchChoices(text).field || /(?:^| )ولا (?:وظيفه|واحده|واحد|حاجه|اي وظيفه)(?: |$)/u.test(value) || /^(?:لا |للاسف )*(?:مفيش|مافيش)(?: (?:حاجه|وظيفه|ولا واحده|وظايف))?(?: (?:مناسبه?|عاجباني|عجبتني|تناسبني))?(?: ليا)?$/u.test(value)
       || /(?:^| )(?:مش|مو) (?:مناسب\S*|عاجبني|عاجباني|عاجبيني|عايز\S? (?:دول|دي|الوظايف دي))(?: |$)/u.test(value) || /(?:^| )(?:معجبتنيش|معجبنيش|ماعجبتنيش|مينفعوش|ماينفعوش|مينفعنيش|متنفعنيش)(?: |$)/u.test(value) || /^(?:عايز\S? |شوف |هات )?(?:وظايف|حاجه|غيرهم|غيرها|شغل) (?:تاني|تانيه|غيرهم|غيرها|غير دول|غير دي)$/u.test(value));
 };
+/** «نوع الشغل مش مناسب»: the reason is in it, so the next question is the work they want. */
+export const wrongKind = (text: string): boolean => /(?:^| )(?:نوع (?:ال)?(?:شغل|شغلانه|شغلانات|وظايف|وظيفه)) (?:\S+ )?(?:مش|مو|غير) /u.test(loose(text)) && !searchChoices(text).field;
 export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
 export const wantsWatch = (text: string): boolean => /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|عرفني|عرفيني|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
+/** «ابعتلي لما ينزل حاجة» under a list they do not want. «عرّفني المرتب» there is a question. */
+export const asksToWatch = (text: string): boolean => wantsWatch(text) && /(?:^| )(?:لما|اول ما|لو|ساعه ما) (?:\S+ ){0,2}(?:ينزل|نزل|نزلت|تنزل|يجي|يجيلك|تلاقي|لقيت|يظهر|يبقي في|يكون في)(?= |$)/u.test(loose(text));
 export const wantsPlans = (text: string): boolean => /(?:^| )(?:باقات|باقه|الباقات|الباقه|مده اطول|فتره اطول|اكتر من اسبوع|مدد|المدد)(?: |$)/u.test(loose(text));
 export const writeItForMe = (text: string): boolean => /(?:^| )(?:اكتب\S{0,3} (?:انت|انتي|انتم|انتو)|انت (?:اللي )?(?:تكتب|اكتب)\S*|اكتبه|اكتبها|اكتبهم|مش عارف\S?|صعب\S?|معرفش)(?: |$)/u.test(loose(text));
 export const finished = (text: string): boolean => /^(?:انا )?(?:خلصت|خلاص|خلصت خلاص|خلاص كده|كده خلاص|كده تمام|تمام كده|بس كده|تم|خلصت كل حاجه|دي كل حاجه|ده كل حاجه)$/u.test(loose(text));

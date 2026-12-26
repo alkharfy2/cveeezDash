@@ -521,7 +521,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     inWords = true;
     if (guided.owns()) guided.under(line, quiet);
     else if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); reply(`${copy.HELLO}\n${line}\n\n${copy.ROUTING_ASK}`); }
-    else reply(quiet ? line : `${line}\n\n${s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : stagePrompt()}`);
+    else reply(quiet ? line : `${line}\n\n${s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : s.stage === 'routing' ? copy.ROUTING_ASK : stagePrompt()}`);
   }
   /** What the customer wrote, where the rules were given other words for it. */
   const theirs = (text: string): string => read?.words && text.trim() === read.words.trim() ? read.own : text.trim();

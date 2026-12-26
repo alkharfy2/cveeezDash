@@ -340,6 +340,8 @@ export function createGuided(c: GuidedContext) {
   /** «بعيد», «في محافظتي», «ما ينفعش القاهرة», with no new place of their own. */
   const cannotGo = (text: string): boolean => { const { place, refused } = hear.saidPlace(text);
     return (hear.tooFar(text) || refused || grammar.nearMe(text) || refusesPlace(text)) && (!place || samePlace(place)) && !searchChoices(text).field; };
+  /** They want to hear about a new post: one look a day. */
+  const watch = (): void => { next('none'); g().nudge = { kind: 'watch', dueAtMs: cairoAt(nextCairoYmd(businessYmd(c.now)), '11:00'), untilMs: c.now + WATCH_DAYS * DAY_MS }; c.reply(say.watchingAr); };
   const toWhy = (): void => { c.go('job_search'); s().awaiting = null; next('why'); ask(say.whyAr(f())); };
   /** New words about the work, the place or the pay: the next list follows them. */
   const noHousing = (text: string): string => hear.alsoWantsHousing(text) ? say.notSearchedAr(false) : '';
@@ -721,6 +723,7 @@ export function createGuided(c: GuidedContext) {
         return false;
       }
       case 'jobs': {
+        if (hear.asksToWatch(text)) { watch(); return done(); }
         if (hear.paysTooLittle(text) && !heardWork(listen(text))) { next('why', 'salary'); ask(prompt()!); return done(); }
         const jobs = state.jobs ?? [], answerAr = aboutAds(text);
         if (hear.adQuestion(text) === 'payer') { ask(`${say.paysWhomAr(await c.offerTerms(), f())}\n\n${prompt()}`); return done(); }
@@ -734,11 +737,13 @@ export function createGuided(c: GuidedContext) {
         if (pick) { await choose(jobs[pick.at]); return done(); }
         if (hear.notSearched(text) && !heardWork(listen(text))) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
         if (cannotGo(text) && (state.farther || hear.tooFar(text))) { if (state.farther) tooFarAway(); else { next('why', 'place'); ask(say.askOtherPlaceAr(f())); } return done(); }
+        if (hear.wrongKind(text)) { next('why', 'work'); ask(prompt()!); return done(); }
         if (no) { toWhy(); return done(); }
         if (yes) { if (jobs.length !== 1) { ask(say.whichJobAr(f())); return done(); } await choose(jobs[0]); return done(); }
         return searchAgain(text);
       }
       case 'why': {
+        if (hear.asksToWatch(text)) { watch(); return done(); }
         // «ولا وظيفة» again, while «إيه اللي مش مناسب؟» was on its way: its «وظيفة» is no «نوع الشغل».
         if (hear.wantsNone(text) && !/(?:^| )(?:تاني|تانيه|غير\S*)(?: |$)/u.test(normalizeLoose(text)) && !heardWork(listen(text))) { if (early()) return true; ask(prompt()!); return done(); }
         if (state.farther && (!state.ask || state.ask === 'place') && cannotGo(text)) { tooFarAway(); return done(); }
@@ -754,10 +759,7 @@ export function createGuided(c: GuidedContext) {
         return searchAgain(text);
       }
       case 'none':
-        if (hear.wantsWatch(text) || yes) {
-          state.nudge = { kind: 'watch', dueAtMs: cairoAt(nextCairoYmd(businessYmd(c.now)), '11:00'), untilMs: c.now + WATCH_DAYS * DAY_MS };
-          c.reply(say.watchingAr); return done();
-        }
+        if (hear.wantsWatch(text) || yes) { watch(); return done(); }
         return searchAgain(text);
       case 'offer': return atOffer(text, choice, yes, done);
       case 'plans': {
@@ -833,6 +835,7 @@ export function createGuided(c: GuidedContext) {
     if (terms && plan && !/[?؟]/u.test(text)) { setPlan(plan); await toMethod(say.chosenPlanAr(terms, plan)); return done(); }
     if (terms && grammar.paywallIntent(text) === 'price' && s().awaiting !== 'reason' && !grammar.budgetObjection(text)) { ask(`${say.priceAr(terms, f())}\n\n${prompt()}`); return done(); }
     if (cannotGo(text) && (g().farther || hear.tooFar(text))) { if (g().farther) tooFarAway(); else { c.go('job_search'); next('why', 'place'); ask(say.askOtherPlaceAr(f())); } return done(); }
+    if (hear.wrongKind(text)) { c.go('job_search'); next('why', 'work'); ask(prompt()!); return done(); }
     if (hear.wantsNone(text) || grammar.jobsComplaint(text)) { toWhy(); return done(); }
     if ((grammar.nextStepsRequest(text) || grammar.paywallIntent(text) === 'how') && !grammar.asksHiringGuarantee(text)) { ask(`${say.stepsAr(f())}\n\n${prompt()}`); return done(); }
     // «هدوّر بنفسي على جوجل» (#172) is a no, not a search for us to run.

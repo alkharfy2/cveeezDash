@@ -11,7 +11,7 @@
     { "id": "first-outside-field", "at": "first", "msg": "انا ممرضة ومعايا خبرة ٤ سنين عايزة مستشفى في الزقازيق", "act": ["search"], "job": ["other"], "place": "sharqia", "years": 4, "gender": "female", "critical": true },
     { "id": "first-teacher", "at": "first", "msg": "مدرس لغة عربية وعايز سنتر او مدرسة خاصة", "act": ["search"], "job": ["other"] },
     { "id": "first-cv-order", "at": "first", "msg": "بتكتبوا سي في بكام لو سمحت", "act": ["cv", "ask"] },
-    { "id": "first-hello-story", "at": "first", "msg": "مساء الخير يا فندم انا شفت الاعلان بتاعكم على الفيس وقولت ابعت", "act": ["thanks", "tell"], "job": null, "place": null },
+    { "id": "first-hello-story", "at": "first", "msg": "مساء الخير يا فندم انا شفت الاعلان بتاعكم على الفيس وقولت ابعت", "act": ["thanks", "tell", "unclear"], "job": null, "place": null },
     { "id": "first-abroad", "at": "first", "msg": "في عقود عمل للسعودية او الكويت", "act": ["search", "ask"], "place": "abroad", "critical": true },
 
     { "id": "three-facts", "at": "search", "msg": "انا كنت ببيع في محل هدوم ٣ سنين وساكن في شبرا الخيمة", "act": ["search", "tell"], "job": ["sales_retail"], "place": "qalyubia", "years": 3 },
@@ -57,8 +57,11 @@
     { "id": "jobs-describe", "at": "jobs", "msg": "بتاعة المعادي حلوة", "act": ["pick", "take"], "pick": 2, "critical": true },
     { "id": "jobs-by-name", "at": "jobs", "msg": "خليها السوبر ماركت", "act": ["pick", "take"], "pick": 1 },
     { "id": "jobs-last", "at": "jobs", "msg": "اخر واحدة", "act": ["pick", "take"], "pick": 3 },
-    { "id": "jobs-far", "at": "jobs", "msg": "كلهم مشاوير بعيدة عني اوي", "act": ["other_jobs"], "critical": true },
-    { "id": "jobs-pay", "at": "jobs", "msg": "الفلوس دي متعيشش حد", "act": ["other_jobs", "ask"] },
+    { "id": "jobs-far", "at": "jobs", "msg": "كلهم مشاوير بعيدة عني اوي", "act": ["other_jobs"], "why": ["far"], "critical": true },
+    { "id": "jobs-pay", "at": "jobs", "msg": "الفلوس دي متعيشش حد", "act": ["other_jobs", "ask"], "why": ["pay"] },
+    { "id": "jobs-no-way", "at": "jobs", "msg": "انا مقدرش اروح الاماكن دي كل يوم", "act": ["other_jobs"], "why": ["far"], "critical": true },
+    { "id": "jobs-kind", "at": "jobs", "msg": "لا الحاجات دي متعبة ومش سني", "act": ["other_jobs", "tell"], "why": ["kind"] },
+    { "id": "jobs-long-day", "at": "jobs", "msg": "كلهم ١٢ ساعة وده كتير عليا", "act": ["other_jobs", "tell"], "why": ["hours"] },
     { "id": "jobs-none", "at": "jobs", "msg": "مافيش فيهم حاجة تنفعني للاسف", "act": ["other_jobs"], "critical": true },
     { "id": "jobs-question", "at": "jobs", "msg": "التانية دي فيها تأمينات ومواصلات؟", "act": ["ask"], "asks": true, "critical": true },
     { "id": "jobs-hours", "at": "jobs", "msg": "طب بيشتغلوا كام ساعة عندهم", "act": ["ask"], "asks": true },
@@ -71,7 +74,7 @@
 
     { "id": "why-take", "at": "why", "msg": "طب خلاص خليها بتاعة المعادي", "act": ["take"], "pick": 2, "critical": true },
     { "id": "why-question", "at": "why", "msg": "بتاعة المعادي دي مرتبها كام", "act": ["ask", "pick"], "asks": true, "critical": true },
-    { "id": "why-pay", "at": "why", "msg": "القبض قليل على المجهود ده", "act": ["pick", "other_jobs"], "critical": true },
+    { "id": "why-pay", "at": "why", "msg": "القبض قليل على المجهود ده", "act": ["pick", "other_jobs"], "why": ["pay"], "critical": true },
     { "id": "why-hours", "at": "why", "msg": "مواعيدهم بالليل وانا مينفعش", "act": ["tell", "other_jobs", "ask"] },
 
     { "id": "consent-own-yes", "at": "consent", "msg": "اه ماشي حللوا براحتكم", "act": ["yes"], "asks": false, "critical": true },
