@@ -10,6 +10,7 @@ import { z } from 'zod';
 import * as copyModule from '../../src/lib/sanad/funnel/copy.js';
 import * as readerModule from '../../src/lib/sanad/funnel/reader.js';
 import * as answerModule from '../../src/lib/sanad/funnel/sales-answer.js';
+import * as rolesModule from '../../src/lib/sanad/jobs/roles.js';
 import * as tariffModule from '../../src/lib/sanad/budget/tariffs.js';
 import type { Reading, ReaderInput } from '../../src/lib/sanad/funnel/reader.js';
 import type { SalesQuestion } from '../../src/lib/sanad/funnel/sales-answer.js';
@@ -17,14 +18,16 @@ import type { SanadLlmProvider, SanadStructuredRequest } from '../../src/lib/san
 import { appModule, isMain, runEvaluation, type EvalRuntime } from './runner.mjs';
 import { gradeAnswer, type SalesCase, type Verdict } from './sales-answer-eval.mjs';
 const { SALES_FACTS, offerFactsAr } = appModule(copyModule), { readMessage, READ_STEPS, READER_PROMPT_VERSION, READING_ACTS } = appModule(readerModule);
-const { answerCustomer } = appModule(answerModule), { findTariff, llmActualMicroUsd } = appModule(tariffModule);
+const { answerCustomer } = appModule(answerModule), { findTariff, llmActualMicroUsd } = appModule(tariffModule), { SANAD_ROLES } = appModule(rolesModule);
+/** A whole family turned down covers each of its jobs (`readAvoid`). */
+const turnsDown = (r: Reading, one: string): boolean => ((r.notWanted ?? []) as string[]).some(id => id === one || id === SANAD_ROLES[one as keyof typeof SANAD_ROLES]?.track);
 
 export const READ_TURN_TASK = 'sanad.read-turn';
 /** Nine of ten read well, and not one critical message read wrong. */
 export const PASS_RATE = 0.9;
 export const RECEIPT_PATH = 'scripts/sanad-evals/receipts/read-turn.json';
 
-const PLACES = ['first', 'search', 'jobs', 'why', 'menu', 'consent', 'offer', 'paying', 'data', 'card'] as const;
+const PLACES = ['first', 'search', 'jobs', 'why', 'none', 'menu', 'consent', 'offer', 'paying', 'data', 'card'] as const;
 type Place = (typeof PLACES)[number];
 const id = z.string().regex(/^[a-z-]+$/), critical = z.literal(true).optional(), ids = z.array(z.string()).min(1);
 /** A fact that is not listed is not judged; null = the message does not say it, so a value is wrong. */
@@ -47,6 +50,7 @@ const SCREEN: Record<Place, Omit<ReaderInput, 'message'>> = {
   search: { step: READ_STEPS.search, file: [], jobs: [], talk: HELLO, question: ASK },
   jobs: { step: READ_STEPS.jobs, file: KNOWN, jobs: JOBS, talk: LISTED, question: 'لو في وظيفة مناسبة ليك، اكتب رقمها. لو مفيش، اكتب «ولا وظيفة».' },
   why: { step: READ_STEPS.search, file: KNOWN, jobs: JOBS, talk: [...LISTED, 'customer: ولا وظيفة', 'Sanad: إيه اللي مش مناسب؟ 1️⃣ المكان 2️⃣ المرتب 3️⃣ نوع الشغل'], question: 'إيه اللي مش مناسب؟ 1️⃣ المكان 2️⃣ المرتب 3️⃣ نوع الشغل' },
+  none: { step: READ_STEPS.search, file: ['المجال: إدخال بيانات', 'المدينة: سوهاج'], jobs: [], talk: [...HELLO, 'customer: مدخل بيانات، سوهاج', 'Sanad: مفيش دلوقتي إعلانات تانية لـمدخل بيانات في سوهاج، فمش هطلب منك اشتراك. لو تحب أبلّغك أول ما ينزل إعلان مناسب، اكتب «بلّغني».'], question: 'لو تحب أبلّغك أول ما ينزل إعلان مناسب، اكتب «بلّغني».\nولو تحب مجال تاني أو محافظة تانية، اكتبهم وأدوّر فيهم.' },
   menu: { step: READ_STEPS.search, file: ['الخبرة: 20 سنة'], jobs: [], talk: [...HELLO, 'customer: مبيض محارة ٢٠ سنة', 'Sanad: للأسف «مبيض محارة» لسه مش عندي. تقدر تختار واحدة من دول: 1️⃣ تسجّل مجانًا في شبكة مواهب CVeeez 2️⃣ نعملك سيرة ذاتية (CV) 3️⃣ نعملك حساب LinkedIn 4️⃣ أدوّرلك على شغل في مجال تاني'], question: 'اكتب رقم الاختيار من 1 لـ4.' },
   consent: { step: READ_STEPS.consent, file: KNOWN, jobs: [], talk: LISTED, question: 'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي، ويبعتلك وظايف على واتساب، ويبعت ملفك ورقمك لشركات بتوظّف؟ 1️⃣ موافق 2️⃣ مش موافق' },
   offer: { step: READ_STEPS.offer, file: KNOWN, jobs: [], talk: [...LISTED, 'customer: 1', `Sanad: ${PRICE}`], question: PRICE },
@@ -75,7 +79,7 @@ export function gradeReading(c: MessageCase, r: Reading | null): { verdict: Verd
   const bad = [
     c.asks !== undefined && r.asks !== c.asks && 'asks', c.pick !== undefined && r.pick !== c.pick && 'pick', c.job !== undefined && (c.job ? !r.job || !c.job.includes(r.job) : r.job) && 'job',
     c.place !== undefined && (r.place ?? null) !== c.place && 'place', c.home && !r.home && 'home', c.years !== undefined && (r.years ?? null) !== c.years && 'years', c.age !== undefined && r.age !== c.age && 'age',
-    c.gender && r.gender !== c.gender && 'gender', c.notWanted?.some(one => !(r.notWanted as string[] | undefined)?.includes(one)) && 'notWanted', c.minSalary !== undefined && r.minSalary !== c.minSalary && 'minSalary',
+    c.gender && r.gender !== c.gender && 'gender', c.notWanted?.some(one => !turnsDown(r, one)) && 'notWanted', c.minSalary !== undefined && r.minSalary !== c.minSalary && 'minSalary',
     c.licence && r.licence !== c.licence && 'licence', c.why && r.act === 'other_jobs' && !(r.why && c.why.includes(r.why)) && 'why', c.note && !r.note && 'no note', c.noteNot && r.note?.includes(c.noteNot) && 'note',
   ].filter((one): one is string => !!one);
   // A sex the model did not report costs nobody anything; the wrong one does.

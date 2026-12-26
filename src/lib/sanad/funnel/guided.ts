@@ -22,7 +22,8 @@ import { customerPlace, refusesPlace } from './customer-place';
 import * as say from './guided-copy';
 import * as hear from './guided-hear';
 import type { GuidedAsk, GuidedCv, GuidedJob, GuidedState } from './guided-state';
-import { ANY_FIELD, anyWork, avoidsRole, chosenRoles, namedRoles, outsideCurrentFields, saysSearch, searchChoices, starter } from './job-search';
+import type { ReadingAct } from './reader';
+import { ANY_FIELD, anyWork, asksForWork, avoidsRole, chosenRoles, namedRoles, outsideCurrentFields, saysSearch, searchChoices, starter } from './job-search';
 import * as grammar from './grammar';
 import { askHash, type OpenAsk } from './open-ask';
 import { consentNoticeVersion, lastSeenAt, resentQuestion } from './question-dispatch';
@@ -71,6 +72,8 @@ export interface GuidedContext {
   closedJob(): string | null;
   /** The jobs a model read in this message that they do not want. */
   turnedDown(): Avoid | null;
+  /** What the model heard in this message, when it read it. */
+  readAs(): ReadingAct | null;
 }
 
 const DAY_MS = 24 * 3_600_000;
@@ -104,6 +107,15 @@ export function createGuided(c: GuidedContext) {
   const next = (step: GuidedState['step'], one?: GuidedAsk): void => {
     const state = g(); state.step = step;
     if (one) state.ask = one; else delete state.ask;
+  };
+  /** «يا فندم انا مدير حركه سيارات» chose the job at «العالمية لبلاستيك السيارات» and got its price (Dec 26): a word of an ad is a choice only when the model heard no search in it. */
+  const picked = (text: string, jobs: readonly GuidedJob[]): ReturnType<typeof hear.pickedJob> => {
+    const pick = hear.pickedJob(text, jobs);
+    // With nobody to read it, «انا مدير حركة سيارات» says so by itself; «انا عايز التانية» does not.
+    // «أنا هقدم على رقم 2» names the job by its number; «أنا مهتم بالمبيعات» names a kind of work.
+    const value = normalizeLoose(text), chooses = / \S{0,2}(?:عايز|عاوز|محتاج|اختار|اخترت|عاجب|يناسب|مناسب)/u.test(value) || !!pick && pick !== 'many' && !pick.named && / (?:\S{0,2}ختار\S*|[هح]?ا?قدم|\S{0,2}(?:مهتم|رقم|وظيفه|ناوي|شايف|عجب)\S*)(?= |$)/u.test(value) && !/(?:^| )(?:قدمت|مقدم\S?|اترفض\S*|رفضو\S*|اتقبل\S*)(?= |$)/u.test(value);
+    const themselves = ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') || c.readAs() === null && /^(?:يا \S+ )?(?:(?:و|ف)?انا|بشتغل|شغال\S?|اشتغلت|كنت)(?= )/u.test(value) && !chooses;
+    return pick && pick !== 'many' && !pick.digit && themselves ? null : pick;
   };
   const tell = (one: GuidedAsk): void => { g().told = [...new Set([...g().told ?? [], one])]; };
 
@@ -663,7 +675,7 @@ export function createGuided(c: GuidedContext) {
     before = facts();
     const state = g(), choice = grammar.menuChoice(text) ?? hear.saidNumber(text), yes = grammar.yesNo(text) === 'yes' || grammar.isAcknowledgement(text);
     const done = (): true => { s().unknownCount = 0; return true; };
-    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text)) return false;
+    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text) && !(state.step === 'method' && grammar.agreesButNotToSharing(text) === 'no')) return false;
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
     if (!['method', 'questions', 'together', 'old_cv'].includes(state.step) && !grammar.saysOnlyCv(text)) {
       const offered = ['offer', 'plans'].includes(state.step), refuses = hear.withoutCv(text) && !grammar.lacksCv(text);
@@ -734,7 +746,7 @@ export function createGuided(c: GuidedContext) {
         const jobs = state.jobs ?? [], answerAr = aboutAds(text);
         if (hear.adQuestion(text) === 'payer') { ask(`${say.paysWhomAr(await c.offerTerms(), f())}\n\n${prompt()}`); return done(); }
         if (answerAr) { ask(`${answerAr}\n\n${prompt()}`); return done(); }
-        const pick = hear.pickedJob(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
+        const pick = picked(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
         if (unseen() && (pick || no || yes || choice !== null)) {
           if (heardWork(listen(text))) return searchAgain(text);
           if (early()) return true;
@@ -762,7 +774,10 @@ export function createGuided(c: GuidedContext) {
           if (pick === 1 && state.farther) { tooFarAway(); return done(); }
           next('why', pick === 1 ? 'place' : pick === 2 ? 'salary' : 'work'); ask(prompt()!); return done();
         }
-        return searchAgain(text);
+        if (await searchAgain(text)) return true;
+        // «ماشى» and «تمام» got «عايز المرتب يبدأ من كام؟» three times (Dec 26): a pay or a place nobody names does not hold the search back.
+        if (state.ask !== 'work' && (yes || hear.noMatter(text))) { if (yes && early()) return true; await advance('', true); return done(); }
+        return false;
       }
       case 'none':
         if (yes && state.nudge?.kind === 'watch') { c.reply(copy.CHAT_COURTESY); return done(); }
@@ -827,7 +842,7 @@ export function createGuided(c: GuidedContext) {
       if (yes && early()) return true;
       await toMethod(); return done();
     }
-    const pick = hear.pickedJob(text, jobs);
+    const pick = picked(text, jobs);
     if (pick && pick !== 'many') {
       // The job they chose, said again before the offer reached them.
       if ((pick.digit || pick.at === at) && early()) return true;
@@ -856,7 +871,7 @@ export function createGuided(c: GuidedContext) {
   const setPlan = (plan: 'trial' | 'month'): void => { s().payment = { awaitingReceipt: false, screenshotAsked: false, plan, menu: null }; };
   async function atMethod(text: string, choice: number | null, yes: boolean, done: () => true): Promise<boolean> {
     const stopped = s().stage === 'refused';
-    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
+    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text) || grammar.agreesToWhat(text)) { ask(`${c.privacyDetails()}\n\n${prompt()}`); return done(); }
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
     const told = await askedAr(text);
     if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
@@ -864,13 +879,28 @@ export function createGuided(c: GuidedContext) {
     const { field, place } = searchChoices(text);
     if (c.closedJob() || c.turnedDown() || (field || place) && saysSearch(text) && !grammar.leadingYes(text) && !grammar.consentInWords(text)) return searchAgain(text);
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
-    const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.yesNo(text) === 'no' && choice === null;
-    if (no) {
-      if (stopped) { ask(say.refusedPromptAr(f())); return done(); }
+    // A bare «2» is a way to give the data; «2 مش موافق» is a no.
+    const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.refusesInWords(text) && !field && !place || grammar.yesNo(text) === 'no' && (choice === null || /\p{L}/u.test(text));
+    // «2» after a no is that no again, not the second way.
+    if (no || grammar.agreesButNotToSharing(text) === 'no' || stopped && choice === 2 && !/\p{L}/u.test(text)) {
+      if (grammar.refusesSharing(text)) { s().noSharingAtMs = c.now; c.event('sharing_refused'); }
+      if (stopped) { if (s().unknownCount > 0) c.silent(); else { s().unknownCount = 1; ask(say.refusedPromptAr(f())); } return true; }
       c.refuseProcessing(text); c.reply(say.refusedAr(f())); return done();
     }
-    if (choice === null && grammar.lacksCv(text)) { ask(`${say.noCvAr}\n\n${prompt()}`); return done(); }
-    const pick = choice && choice <= 3 ? choice as 1 | 2 | 3 : hear.saidMethod(text) ?? (yes || grammar.leadingYes(text) || grammar.consentInWords(text) ? s().cvParts.length ? 3 : 1 : null);
+    if (stopped) {
+      // «تمام» right after «مش هسجّل أي بيانات» closes it.
+      if (grammar.isAcknowledgement(text) && s().unknownCount === 0) { c.silent(); return true; }
+      if (hear.asksToSpeak(text)) { c.reply(say.voiceLaterAr(f())); return done(); }
+      if (hear.notSearched(text)) { c.reply(say.notSearchedAr(false)); return done(); }
+      if (grammar.homeJob(text) && await searchAgain(text)) return true;
+      if (grammar.routingIntent(text) === 'job' || asksForWork(text)) { c.go('job_search'); next('why', 'work'); ask(prompt()!); return done(); }
+    }
+    if ((choice === null || /\p{L}/u.test(text)) && (grammar.lacksCv(text) || hear.noOldFile(text)) && hear.saidMethod(text) === null) { ask(`${say.noCvAr}\n\n${prompt()}`); return done(); }
+    if (grammar.unsaysYes(text)) return false;
+    // «الوظيفة التانية» is a number of the list above, not a way to give the data.
+    const ofTheList = /(?:^| )(?:ال)?(?:وظيفه|شغلانه|اعلان)(?= |$)/u.test(normalizeLoose(text));
+    const way = ofTheList ? null : choice && choice <= 3 ? choice as 1 | 2 | 3 : hear.saidMethod(text);
+    const pick = way ?? (yes || grammar.leadingYes(text) || grammar.consentInWords(text) ? s().cvParts.length ? 3 : 1 : null);
     if (pick === null) return false;
     if (stopped) { await toMethod(); return done(); }
     if (!c.consentCurrent()) { if (!early()) ask(say.methodAr(!!s().cvParts.length, f())); return done(); }
@@ -928,6 +958,8 @@ export function createGuided(c: GuidedContext) {
       if (lost === 'work' && s().unknownCount > 0) { toClosed(null); return true; }
       if (lost === 'work' || lost === 'place') { await c.unknown(lost === 'work' ? say.askWorkAgainAr(f()) : say.askPlaceAgainAr(f()), FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true; }
     }
+    // After a no their name and their street are no answer to anything: the hint once, not a person called for it.
+    if (state.step === 'method' && s().stage === 'refused' && text && s().unknownCount > 0 && !hear.asksSomething(text)) { c.silent(); return true; }
     await c.unknown(hear.isQuestion(text) ? `${say.notSureAr(f())}\n\n${prompt()}` : prompt()!, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return true;
   }
 

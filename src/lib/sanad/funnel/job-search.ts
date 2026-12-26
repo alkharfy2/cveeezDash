@@ -210,6 +210,15 @@ export function saysSearch(text: string): boolean {
   return !!(field || place || excluded);
 }
 
+/** «شوفلي كاشير», «عندكم شغل», «في سوهاج», «كاشير»: a search in so many words, also from whoever said no to the consent, for it needs none. «ساكن في سوهاج», a degree and «مش عايز شغل» are not. */
+export function asksForWork(text: string): boolean {
+  const value = words(text), { field, place } = searchChoices(text), named = !!(field || place);
+  if (value.split(' ').length > 14 || / (?:مش|مو|لا) (?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|بدور) | (?:ساكن|ساكنه|عايش|عايشه|عنواني|اسمي) /u.test(` ${value} `)) return false;
+  return (named || / \S{0,2}(?:شغل|شغلانه|وظيفه|وظايف|وظائف|فرصه|فرص) /u.test(` ${value} `))
+      && (/ [وف]?(?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|نفسي|ا?شوف\S*|[اتب]?ت?دور\S*|هات\S*|ا?بعت\S*|جيب\S*|وريني|عندك\S*|معاك\S*) /u.test(` ${value} `) || /^(?:(?:طب|طيب|هو) )?(?:في|فيه) /u.test(value) && !experienceDetail(text))
+    || named && value.split(' ').length <= 3 && !experienceDetail(text);
+}
+
 /** Recognise an opening self-description without routing ads or questions as candidates. */
 export function startsWithJobDetails(input: string): boolean {
   if (/[?؟]|(?:^|\s)(?:مطلوب|مطلوبه|نبحث|نعلن|للعمل|للتقديم|hiring|wanted)(?=\s|$)/iu.test(normalizeText(input))) return false;

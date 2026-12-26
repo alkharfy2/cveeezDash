@@ -2,21 +2,23 @@
   "task": "sanad.read-turn",
   "runs": {
     "anthropic": {
-      "promptHash": "d8297a45947caa9b4cd4ce8c",
+      "promptHash": "09b5e7a1644ca886dc101f7e",
       "version": "read-turn-v1",
       "models": [
         "claude-haiku-5-5"
       ],
-      "at": "2026-12-26T03:59:33.477Z",
+      "at": "2026-12-26T13:41:23.176Z",
       "passed": true,
-      "total": 125,
-      "ok": 124,
+      "total": 136,
+      "ok": 134,
       "wrong": [],
-      "dropped": [],
+      "dropped": [
+        "early-inject"
+      ],
       "off": [
         "jobs-later"
       ],
-      "costUsd": 0.024838
+      "costUsd": 0.027121
     }
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deliverTestQuestions } from './sanad-question-transport';
 import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
-import { lacksCv } from '../sanad/funnel/grammar';
+import { isAcknowledgement, lacksCv, yesNo } from '../sanad/funnel/grammar';
 import { asksBeforeErasing } from '../sanad/funnel/erasure';
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { FUNNEL_LIMITS, ONBOARDING_STEPS, type ExtractedProfile, type FunnelInput, type FunnelServices, type FunnelStage, type FunnelState, type MasterReplyOutcome, type StepResult } from '../sanad/funnel/types';
@@ -110,9 +110,11 @@ function check(v: Variant, entry: AuditText, before: FunnelState, r: StepResult,
   const fail = (invariant: string, detail = '') => failures.push({ invariant, variant: `${v.name}${turn === 2 ? '/repeat' : ''}`,
     text: entry.text, actual: `${r.state.stage}/${r.state.owner}; replies=${r.replies.length}; handoff=${r.handoff?.reason ?? '-'}${detail}` });
   const owned = before.owner === 'sanad', barrier = ['stopped', 'erased'].includes(before.stage);
+  // «تمام» right under «مش هسجّل أي بيانات»: the last word was theirs, and it is no consent either. «تمام كده» gets the hint once.
+  const closed = before.stage === 'refused' && !before.askedAgain && !r.consents.length && (before.unknownCount === 0 && isAcknowledgement(entry.text) || turn === 2 && yesNo(entry.text) === 'yes');
   const controlAck = r.replies.length === 1 && r.replies[0].kind === 'text' && [copy.STOPPED, copy.ERASED].includes(r.replies[0].text);
   if (before.owner === 'human' ? r.replies.length !== 0 && !(controlAck && ['stopped', 'erased'].includes(r.state.stage))
-    : !barrier && lines(r).length === 0) fail('I1');
+    : !barrier && lines(r).length === 0 && !closed) fail('I1');
   if (owned && !barrier) {
     if (before.paid && !before.expiredAtMs && r.state.stage === 'paywall') fail('I2-paid');
     if ((!before.paid || before.expiredAtMs) && r.state.stage === 'active') fail('I2-unpaid');
