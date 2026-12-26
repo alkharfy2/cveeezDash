@@ -382,6 +382,8 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     return true;
   }
   /** A CV or a LinkedIn profile ordered in so many words. A bare «CV» names the file they are sending. */
+  /** At the question of the consent. «موافق بس من غير ذكاء اصطناعي» is neither: it is asked again. */
+  const noToAi = (text: string): boolean => refusesReading(text) && !grammar.namesTheYes(text);
   const orderOf = (text: string): 'cv' | 'linkedin' | 'mixed' | null => {
     const intent = grammar.saysOnlyCv(text) ? null : grammar.routingIntent(text);
     return intent === 'cv' || intent === 'linkedin' || intent === 'mixed' ? intent : null;
@@ -694,7 +696,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
     if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { if (offered && processingReplyIsCurrent()) { s.unknownCount = 0; reply(copy.CONSENT_REASK); } else toConsent(); return; }
     if (!entering && !jobPost && grammar.offersCv(text) && !searchChoices(text).field) { s.unknownCount = 0; reply(copy.SEND_CV_HERE); return; }
-    const answer = entering || jobPost || picked ? null : offered && (saysNo || grammar.refusesAnalysis(text) || grammar.leaves(text) || grammar.refusesTheTool(text) || grammar.refusesInWords(text) && !saysSearch(text) && !searchChoices(text).arabicOnly) ? 'no' : grammar.yesNo(text);
+    const answer = entering || jobPost || picked ? null : offered && (saysNo || noToAi(text) || grammar.refusesAnalysis(text) || grammar.leaves(text) || grammar.refusesTheTool(text) || grammar.refusesInWords(text) && !saysSearch(text) && !searchChoices(text).arabicOnly) ? 'no' : grammar.yesNo(text);
     if (answer === 'yes') {
       if (offered && afterTheirNo(message?.text ?? text)) return;
       s.unknownCount = 0;
@@ -2790,6 +2792,17 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     s.gmailConnectLinkAtMs = null;
     if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text || copy.GMAIL_UNAVAILABLE); }
   }
+  /** #178: «مش عايز ذكاء اصطناعي» is answered in the owner's words, and only where they are true. */
+  function aiOff(text: string): boolean {
+    if (entitled() || !refusesReading(text) || /[?؟]/u.test(text) || grammar.humanHandoffRequest(text) || grammar.paidUs(text)) return false;
+    if (s.stage === 'new') { aside = copy.AI_OFF; return false; }
+    // What they write from here is for their CV, and a model reads that: nothing goes on unless they want it.
+    if (['awaiting_cv', 'collecting', 'card', 'editing'].includes(s.stage)) { reply(copy.LEFT); return true; }
+    // Under the question of the consent the same words are a no to the analysis, which has its own answer.
+    if (!s.noReading && (s.stage === 'consent' || s.stage === 'job_search' && !!s.jobSearch?.offeredFor)) return false;
+    s.unknownCount = 0; reply(s.noReading ? copy.AI_OFF : `${copy.AI_OFF}\n\n${s.stage === 'routing' ? copy.ROUTING_REASK : stagePrompt()}`);
+    return true;
+  }
   if (s.stage === 'stopped') return finish();
   if (s.owner === 'human') {
     // Kept (one slot, newest wins) so «رجّع لسند» can answer it; the file stays stored under staff ownership.
@@ -2823,6 +2836,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   if (m.text.trim() && await distressed(m.text)) return finish();
   // After a no, «تمام» only closes the talk; «نبدأ», a job or the price opens it again.
   if (declined() && guided.owns() && m.kind === 'text' && grammar.isAcknowledgement(m.text) && !grammar.startsNow(m.text)) { rest(m.text); return finish(); }
+  if (m.kind === 'text' && aiOff(m.text)) return finish();
   if (await readIt()) return finish();
   if (await guided.turn(m)) { interested(); return finish(); }
   if (m.kind === 'text' && (dropsEarlyAnswer(m.text) || await interceptPayment(m.text))) return finish();
@@ -2904,7 +2918,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     case 'consent': {
       const agreed = m.kind === 'text' ? grammar.leadingYes(m.text) : null;
       if (agreed) keepDraft(agreed.rest);
-      const answer = m.kind === 'text' ? saysNo || grammar.refusesAnalysis(m.text) || grammar.leaves(m.text) || grammar.refusesTheTool(m.text) || grammar.refusesInWords(m.text) && !saysSearch(m.text) && !describesWork(m.text) ? 'no' : grammar.yesNo(m.text) : null, inWords = !agreed && answer === null && m.kind === 'text' && consents(m.text);
+      const answer = m.kind === 'text' ? saysNo || noToAi(m.text) || grammar.refusesAnalysis(m.text) || grammar.leaves(m.text) || grammar.refusesTheTool(m.text) || grammar.refusesInWords(m.text) && !saysSearch(m.text) && !describesWork(m.text) ? 'no' : grammar.yesNo(m.text) : null, inWords = !agreed && answer === null && m.kind === 'text' && consents(m.text);
       if (inWords && describesWork(m.text)) keepDraft(m.text);
       const decision = agreed || inWords ? 'yes' : answer;
       if (decision !== null && !processingReplyIsCurrent()) toConsent();

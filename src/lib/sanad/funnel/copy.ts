@@ -18,6 +18,8 @@ export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const HELLO = 'أهلاً بيك 👋 أنا سند من CVeeez.';
 /** #176 and #177, the owner's words: said once, in the first message, to everybody whose messages a model reads and whose voice notes are heard. */
 export const AI_NOTICE = 'بقرا رسايلك وبسمع الفويسات بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
+/** #178, the owner's words, to «مش عايز ذكاء اصطناعي». */
+export const AI_OFF = 'تمام، مش هقرا رسايلك بالذكاء الاصطناعي تاني. كمّل معايا عادي 👍';
 /** Until Dec 26, 2026. Whoever got this one was told nothing of voice notes. */
 export const AI_NOTICE_TYPED = 'بقرا رسايلك بالذكاء الاصطناعي عشان أفهمك وأرد عليك. التفاصيل: sanad.cveeez.net/privacy';
 /** The first message as it is without that line. */

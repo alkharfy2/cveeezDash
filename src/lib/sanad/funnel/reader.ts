@@ -186,7 +186,8 @@ const NO_AI = /(?:^| )(?:مش|بلاش|من غير|بدون|رافض\S*|ارفض
 const NOT_READ = /(?:^| )(?:(?:مش (?:عا[يو]ز|موافق|حاب|بحب|راضي)|بلاش|رافض|ممنوع|محدش(?= [يت]))\S*(?: \S+){0,3} (?:[يتبن]|ال|ب?ال)?(?:قرا\S{0,2}|قرايه|قراءه|طلع)|ما?تقر\S{0,3}ش)(?: \S+){0,2} \S{0,3}(?:رسايل\S*|رسائل\S*|كلامي|محادث\S*|الشات)(?: |$)/u;
 export function refusesReading(text: string): boolean {
   const said = normalizeLoose(text).trim();
-  return NOT_READ.test(said) || NO_AI.test(said) && !/(?:^| )\S{0,3}(?:شغل|وظيف|مجال|تدريب|كورس|خبر|اشتغل|تخصص)\S*(?: |$)/u.test(said);
+  // «يعني انت مش بوت» asks who we are.
+  return NOT_READ.test(said) || NO_AI.test(said) && !/^(?:(?:هو|يعني|طب|اكيد|بس) )*(?:انت\S{0,2}|حضرتك|ده|دا) /u.test(said) && !/(?:^| )\S{0,3}(?:شغل|وظيف|مجال|تدريب|كورس|خبر|اشتغل|تخصص)\S*(?: |$)/u.test(said);
 }
 /** A stop, an erasure, money they sent, their privacy and a no to being read: answered in the approved words, and no model sees it. */
 export function neverByModel(text: string): boolean {

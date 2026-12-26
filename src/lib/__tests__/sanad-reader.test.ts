@@ -491,6 +491,28 @@ async function onlyAPlainYes() {
   for (const text of ['بلغني', 'ابعتلي لما ينزل حاجة', 'ممكن تبلغني لما ينزل شغل؟', 'لازم تبلغني لما ينزل شغل', 'كلموني لما يجيلكم حاجة']) { const c = await jobs(); await c.say(text); assert.equal(c.state.guided?.nudge?.kind, 'watch', text); }
 }
 
+/** #178: the owner's words to «مش عايز ذكاء اصطناعي», wherever they are true. */
+async function aiOffIsSaid() {
+  const OFF = copy.AI_OFF, model: ChatConfig = { reads: true, reader: () => ({ act: 'unclear' }), answer: () => 'فاهمك.' };
+  assert.equal(OFF, 'تمام، مش هقرا رسايلك بالذكاء الاصطناعي تاني. كمّل معايا عادي 👍');
+  for (const text of ['مش عايز ذكاء اصطناعي', 'متقراش رسايلي', 'بلاش الذكاء الاصطناعي ده']) {
+    for (const [style, says] of [['guided', []], ['guided', ['السلام عليكم']], ['guided', ['كاشير، 3 سنين، الجيزة']], ['guided', ['كاشير، 3 سنين، الجيزة', '1']], ['guided', ['كاشير، 3 سنين، الجيزة', '1', '1']], ['classic', []], ['classic', ['السلام عليكم']]] as const) {
+      const c = chat({ ...model, style }), at = `${style} ${says.length}: ${text}`; for (const one of says) await c.say(one);
+      const said = await c.say(text), read = count(c, 'readTurn'); has(said, OFF); assert.ok(said.length > OFF.length, `${at}: the open question stays`); assert.equal(c.state.noReading, true, at); assert.equal(c.state.owner, 'sanad', at);
+      // Said again: the line alone. And it is kept: nothing they write goes to a model, and the search goes on.
+      assert.equal(await c.say(text), OFF, at); await c.say('والله يا فندم انا ظروفي صعبه ومعايا عيال'); assert.match(await c.say('عايز شغل كاشير في الجيزة'), /الجيزة|وظايف|الفرص|خبرتك/u, at); assert.equal(count(c, 'readTurn'), read, at); assert.equal(count(c, 'answerQuestion'), 0, at);
+    }
+    // Under the question of the consent it is a no to the analysis, in the words that say so.
+    const list = chat({ ...model, style: 'classic' }); await list.say('عايز شغل محاسب في القاهرة'); assert.equal(await list.say(text), copy.SEARCH_CONSENT_REFUSED, text); assert.equal(list.state.consent, null); assert.ok(list.events.includes('consent_refused'));
+    // After it, what they write is for the CV and a model reads that: the line would not be true there.
+    const data = chat({ ...model, style: 'classic' }); await data.say('عايز شغل محاسب في القاهرة'); await data.say('موافق'); assert.ok(data.state.consent); assert.equal(await data.say(text), copy.LEFT, text); assert.equal(count(data, 'extractCv'), 0); assert.equal(data.state.noReading, true);
+    const name = chat(model); for (const one of ['كاشير، 3 سنين، الجيزة', '1', '1', '1', '1']) await name.say(one); assert.equal(name.state.guided?.step, 'questions'); const answers = JSON.stringify(name.state.guided); assert.equal(await name.say(text), copy.LEFT, text); assert.equal(JSON.stringify({ ...name.state.guided, asked: null }), JSON.stringify({ ...JSON.parse(answers), asked: null }), 'no name');
+  }
+  // Who we are, a person, a job in the field: no refusal.
+  for (const text of ['يعني انت مش بوت', 'انت مش روبوت صح']) assert.ok(!refusesReading(text), text);
+  for (const text of ['مش عايز بوت عايز أكلم موظف', 'عايز اكلم حد مش روبوت', 'مش عايز اكلم روبوت عايز بني آدم']) { const c = chat(model); await c.say('السلام عليكم'); const said = await c.say(text); lacks(said, OFF); has(said, 'وصّلت للفريق'); }
+}
+
 /** Refusing the analysis or the AI ends the reading and empties the file; a yes brings it back. An erasure leaves nothing. */
 async function whoIsRead() {
   const long = 'والله يا فندم انا ظروفي صعبه ومعايا عيال', told = reads({ [long]: { act: 'tell' } }, { answer: () => 'فاهمك.' });
@@ -528,7 +550,7 @@ async function nearIsNoPlace() {
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await heardFromTheStart(); await consentStaysTheirs(); await onlyAPlainYes(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await heardFromTheStart(); await consentStaysTheirs(); await onlyAPlainYes(); await aiOffIsSaid(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });
