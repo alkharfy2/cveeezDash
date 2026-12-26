@@ -150,8 +150,14 @@ const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', '
 /** In either order: «هدوّرلك كل يوم», «كل يوم هدوّرلك», «لو لقيت هبعتلك», «هبعتلك أول ما ينزل». */
 const LATER_PROMISE_AFTER = /(?:^| )(?:كل يوم|يوميا|باستمرار)(?: عمل)?,?(?: (?!سند)\S+){0,2} [وف]?(?:[هب]ن?|ا|ن)(?:دور|بحث)\S*|(?:^| )[وف]?(?:[هب]ن?|ا|ن)(?:بعت|وصل|بلغ|كلم|قول)\S*ك(?:م|وا)?(?: \S+){0,4}? (?:لو|لما|اول ما|بمجرد ما) (?:\S+ ){0,2}?(?:لقيت|الاقي|نلاقي|ينزل|نزل\S?|تنزل|ظهر\S?|يظهر|تظهر)(?= |$|[.،!])/u;
 /** The subscription does have it, and «بلّغني» is the code's own offer; «من غير اشتراك» is neither. */
-const promisesLater = (sentence: string): boolean => (LATER_PROMISE.test(sentence) || LATER_PROMISE_AFTER.test(sentence)) && !/بلغني/u.test(sentence)
-  && !/اشتراك|تشترك|اشترك/u.test(sentence.replace(/(?:من غير|بدون|بلا|مش محتاج\S?|مفيش) (?:اي )?(?:ال)?(?:اشتراك|ما تشترك|تشترك)/gu, ' '));
+const promisesLater = (said: string): boolean => {
+  // «مش هبحثلك كل يوم» denies it, and «بنبحث في مواقع التوظيف كل يوم عمل» says how Sanad works, to nobody in particular.
+  const sentence = said.replace(/(?:^| )[وف]?مش (?:انا )?(?!بس(?: |$))[هب]\S+/gu, ' ');
+  if (!LATER_PROMISE.test(sentence) && !LATER_PROMISE_AFTER.test(sentence) || /(?:^| )[وف]?بن(?:دور|بحث) (?:\S+ ){0,2}?\S{0,3}مواقع/u.test(sentence)) return false;
+  // Our own offer names the word to write; «بلغني بمحافظتك وهدورلك» is a promise.
+  if (/(?:^| )[وف]?(?:اكتب|ابعت|قول|رد)\S* (?:\S+ )?["«]?بلغني/u.test(sentence)) return false;
+  return !/اشتراك|شترك/u.test(sentence.replace(/(?:حتي )?(?:من غير|بدون|بلا|قبل|مفيش|مش (?:محتاج\S?|لازم|شرط|ضروري|هتحتاج\S?|مطلوب)) (?:اي |ان |انك |ما )*(?:ال)?(?:اشتراك\S*|[اتي]?شترك\S*)|(?:حتي )?(?:لو|ولو) (?:ما ?|مش )\S*شترك\S*|(?:^| )\S*شترك\S*ش(?= |$)/gu, ' '));
+};
 const LATER_PROMISE = /(?:^| )[وف]?(?:انا )?(?:[هب]ن?|ا|ن|هفضل ا)(?:دور|بحث)\S*(?: (?!سند)\S+){0,3} (?:كل يوم|يوميا|باستمرار)(?= |$|[.،])|(?:^| )[وف]?(?:لو|لما|اول ما|بمجرد ما) (?:\S+ ){0,2}?(?:لقيت|الاقي|نلاقي|ينزل|نزل\S?|تنزل|ظهر\S?|يظهر|تظهر)(?: \S+){0,4}? \S{0,2}(?:[هاب]?[ان]?(?:بعت|وصل|بلغ|كلم|قول))\S*ك(?:م|وا)?(?= |$|[.،!])/u;
 /** «القرار يرجعلك» gives nothing back. */
 const THEIR_CALL = /(?:^| )[وف]?(?:ال)?(?:قرار|اختيار|راي|امر|كلمه)[،,]? (?:(?!\S*(?:فلوس|مبلغ|جنيه))\S+ ){0,2}?\S*رجع\S*/gu;
@@ -378,8 +384,10 @@ const STEPS: Record<SalesQuestion['step'], string> = {
   jobs: `They see the free suggestions in JOBS and were asked which one suits them. Nothing was sold yet: how to apply comes after they choose one. Money, pay and distance in their message are about these jobs. ${EARLY}`,
   consent: `They were asked whether they agree that their details or CV are analysed for the free check. The yes covers all of this: AI reads their details or CV and they are stored on servers abroad, jobs are sent to them on WhatsApp, and their file and number may be sent to companies that hire. Tell them the parts they ask about and stop there: add no sentence about other uses, leave out «بس» and «فقط», and never say that they agreed. ${EARLY}`,
 };
+/** «بكام», «هدفع كام»: the price itself. «مش مطمن للاشتراك ده» and «معيش فلوس» name the money and ask nothing about it. */
+const ASKS_PRICE = /(?:^| )(?:[وفب]?كام|\S{0,3}(?:سعر|اسعار|تكلف|مصاريف|رسوم)\S*|بفلوس|مجان\S*|ببلاش|(?:هو|هل|لازم|يعني|ليه) (?:\S+ ){0,3}\S{0,3}(?:دفع|شترك|اشتراك|فلوس)\S*|\S{0,3}(?:دفع|شترك|اشتراك|فلوس)\S* (?:\S+ ){0,3}(?:ايه|ليه|ازاي|لمين|فين|امتي|كام|ولا|صح))(?= |$|[؟?.،!])/u;
 /** After a «لا» nobody hears the price again unless they ask (owner, #115). True, so it may be sent, but another wording is better. */
-const sellsAfterNo = (text: string, input: SalesQuestion): boolean => input.customer.includes(SAID_NO_FACT) && !ABOUT_MONEY.test(fold(input.question)) && (/جنيه|تجرب|تبدا ب|ابعت 1/u.test(fold(text)) || numbers(text).some(n => Number(n) >= 100 && input.facts.some(fact => numbers(fact).includes(n))));
+const sellsAfterNo = (text: string, input: SalesQuestion): boolean => input.customer.includes(SAID_NO_FACT) && !ASKS_PRICE.test(fold(input.question)) && (/جنيه|تجرب|تبدا ب|ابعت 1/u.test(fold(text)) || numbers(text).some(n => Number(n) >= 100 && input.facts.some(fact => numbers(fact).includes(n))));
 const STEPS_EARLY = new Set<SalesQuestion['step']>(['search', 'jobs', 'consent']);
 const WHY_STOPPED: Partial<Record<AnswerRejection, string>> = {
   number: 'it had a number that is not in FACTS, CUSTOMER or JOBS; leave such a number out, also one that they wrote and you deny', price: 'it spoke of the subscription or a price and they did not ask about money, or it gave a price that is not ours', free: 'it put مجاني beside the week, the month or the subscription, even to deny it; only the first suggestions and the first CV check are called free',
@@ -407,7 +415,8 @@ export async function answerCustomer(deps: { providers: readonly SanadLlmProvide
   // Not under the second wording: one message costs three requests at most.
   if (!again && result.value?.kind === 'answer' && (result.value.textAr ?? '').trim().length < MIN_ANSWER_CHARS) {
     const by = result.attempts.at(-1)?.provider, others = deps.providers.filter(p => p.id !== by), second = await ask(others.length ? others : deps.providers);
-    if (second.value) result = second;
+    // Another wording, never another reading: a «subscribe» here would start the payment.
+    if (second.value?.kind === 'answer') result = second;
   }
   if (!result.value) return ['unavailable', 'budget_exhausted', 'no_provider'].includes(result.error ?? '') ? { kind: 'down', text: '' } : { kind: 'rejected', text: '', reason: 'invalid_output' };
   const { kind, textAr, invite } = result.value, by = result.attempts.at(-1)?.provider;

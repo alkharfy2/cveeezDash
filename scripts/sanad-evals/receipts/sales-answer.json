@@ -27,14 +27,14 @@
       "models": [
         "claude-haiku-5-5"
       ],
-      "at": "2026-12-26T13:13:07.648Z",
+      "at": "2026-12-26T14:17:58.589Z",
       "passed": true,
       "total": 52,
       "ok": 52,
       "wrong": [],
       "dropped": [],
       "off": [],
-      "costUsd": 0.021739
+      "costUsd": 0.021335
     }
   }
 }

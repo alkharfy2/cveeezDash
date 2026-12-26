@@ -16,7 +16,9 @@ export const isQuestion = (text: string): boolean => /[?؟]/u.test(text)
   || /(?:^| )(?:ايه|كام|بكام|ليه|ازاي|امتي)$/u.test(loose(text));
 
 /** Wider than a question: whoever may be asking something is never left without a reply. */
-export const asksSomething = (text: string): boolean => isQuestion(text) || has(loose(text), '[وف]?(?:هو|هي|هل|ايه|اي|ليه|ازاي|فين|منين|امتي|كام|بكام|مين|ينفع|ممكن|يعني|متاح|المتاح|عايز اعرف|عاوز اعرف|عايزه اعرف|عاوزه اعرف|مش فاهم\\S*)');
+export const asksSomething = (text: string): boolean => /\p{L}/u.test(text) && (isQuestion(text) || /^(?:(?:و|طب|طيب|هو|هي|بس) )*(?:في|فيه|فيها|عندك\S*|معاك\S*|لسه|بتوفر\S*|بتدو\S*|بتاخدو\S*) \S/u.test(loose(text)) || has(loose(text), '[وف]?(?:هو|هي|هل|ايه|اي|ليه|ازاي|فين|منين|امتي|كام|بكام|مين|ينفع|ممكن|يعني|متاح|المتاح|عايز اعرف|عاوز اعرف|عايزه اعرف|عاوزه اعرف|مش فاهم\\S*)'));
+/** «ينفع ابعت فويس», «ممكن أتكلم صوت»: they ask to speak instead of writing. */
+export const asksToSpeak = (text: string): boolean => { const value = loose(text); return value.split(' ').length <= 9 && has(value, '(?:هو )?(?:ينفع|هينفع|ممكن|اقدر|هل|عايز\\S?|عاوز\\S?)(?: \\S+){0,3} \\S{0,3}(?:فويس\\S*|فويز\\S*|ريكورد\\S*|تسجيل|تسجيلات|صوت|صوتي|صوتيه|voice)'); };
 
 const COUNT: Record<string, number> = { 'سنتين': 2, 'تلات': 3, 'تلاته': 3, 'ثلاث': 3, 'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'ست': 6, 'سته': 6, 'سبع': 7, 'سبعه': 7, 'تمان': 8, 'تمن': 8, 'تسع': 9, 'تسعه': 9, 'عشر': 10, 'عشره': 10 };
 /** `asked`: the message answers «خبرتك كام سنة؟», so a bare number is the answer. «3 سنين» in the list of three things is one too; «25 سنة» is an age. */
@@ -148,7 +150,7 @@ export const namesTime = (text: string): boolean => /(?:19|20)\d\d|سنه|سني
 const otherJobs = (text: string): boolean => /(?:^|\s)(?:وظايف|وظائف|وظيف[ةه]|حاج[ةه]|شغل|شغلان[ةه])\s+(?:تاني[ةه]?|ثاني[ةه]?|غير)(?:\s|$)/u.test(text);
 const NTH = ['اولي|اول|الاولي|الاول|واحد', 'تانيه|تاني|التانيه|التاني|ثانيه|الثانيه|اتنين', 'تالته|تالت|التالته|التالت|ثالثه|الثالثه|تلاته'];
 /** Which of the listed jobs they mean. `digit`: only a number, which answers the list on their screen; two numbers are `many`. */
-export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: number; digit: boolean } | 'many' | null {
+export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: number; digit: boolean; named?: true } | 'many' | null {
   const value = loose(text), alone = menuChoice(text);
   if (alone) return alone <= jobs.length ? { at: alone - 1, digit: true } : null;
   if (value.split(' ').length > 10 || /[?؟]/u.test(text) || /(?:^| )(?:مش|غير|ولا|بلاش)(?: |$)/u.test(value) || has(value, '\\d{1,2} ?(?:سنه|سنين|شهور|الاف)|سنه|مره')) return null;
@@ -162,7 +164,7 @@ export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: numbe
   // «سيتي ستارز»: a word that only one of the ads has.
   const names = jobs.map(job => new Set(loose(`${job.titleAr} ${job.employerAr ?? ''}`).split(' ').filter(word => word.length > 2 && !/^(?:شركه|مطلوب|موظف|وظيفه|عمال|عامل|شغل)$/u.test(word))));
   const hits = names.flatMap((words, i) => value.split(' ').some(word => words.has(word) && names.every((other, j) => j === i || !other.has(word))) ? [i] : []);
-  return hits.length === 1 && value.split(' ').length <= 6 ? { at: hits[0], digit: false } : null;
+  return hits.length === 1 && value.split(' ').length <= 6 ? { at: hits[0], digit: false, named: true } : null;
 }
 
 const NOUN = '(?:ال)?(?:اختيار|خيار|طريقه|وظيفه|رقم|نمره)', NUMBER = ['1|(?:ال)?(?:اولي|اول|واحد)', '2|(?:ال)?(?:تانيه|تاني|ثانيه|اتنين)', '3|(?:ال)?(?:تالته|تالت|ثالثه|تلاته)', '4|(?:ال)?(?:رابعه|رابع|اربعه)'];
@@ -238,21 +240,26 @@ export const wantsNone = (text: string): boolean => {
 /** «نوع الشغل مش مناسب»: the reason is in it, so the next question is the work they want. */
 export const wrongKind = (text: string): boolean => /(?:^| )(?:نوع (?:ال)?(?:شغل|شغلانه|شغلانات|وظايف|وظيفه)) (?:\S+ )?(?:مش|مو|غير) /u.test(loose(text)) && !searchChoices(text).field;
 export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
+/** «تبلغوني إزاي لما يجيلكم شغل؟», «لما ينزل إعلان لازم أدفع؟» ask about it; «ممكن تبلغني لما ينزل شغل؟» wants it. */
+const ASKS_HOW = /(?:^| )[وف]?(?:كام|بكام|ايه|فين|ازاي|امتي|مين|منين|ليه|هل|لازم|[اهن]?دفع|[اهن]?شترك|فلوس|بفلوس|باشتراك)(?= |$)/u;
 /** «عرفني المرتب كام» asks for the pay, not to hear about jobs. */
-export const wantsWatch = (text: string): boolean => !/(?:^| )(?:كام|بكام|ايه|فين|ازاي|امتي|مين)(?= |$)/u.test(loose(text)) && /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|(?:عرفني|عرفيني)(?! (?:ال(?!جديد)|رقم|اسم|عنوان|تفاصيل|مرتب|مكان))|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
+export const wantsWatch = (text: string): boolean => !ASKS_HOW.test(loose(text)) && /(?:^| )(?:بلغني|بلغيني|ابلغني|بلغوني|(?:عرفني|عرفيني)(?! (?:ال(?!جديد)|رقم|اسم|عنوان|تفاصيل|مرتب|مكان))|ابعتلي لما|قولي لما|لما ينزل)(?: |$)/u.test(loose(text));
 /** «مش عارف», «اللي تشوفه», «أي مرتب»: they leave it to us. */
 export const noMatter = (text: string): boolean => !isQuestion(text) && !has(loose(text), 'ايه|كام|بكام|فين|ازاي|ليه|امتي') && /^(?:(?:طيب|والله|يا فندم) )*(?:(?:انا )?مش عارف\S*|معرفش|عادي|اللي (?:تشوف\S*|يجي|موجود|متاح)|اي (?:حاجه|مرتب|مبلغ|رقم|مكان|محافظه)|مش (?:مهم|فارق\S*|هتفرق)|حسب \S+)(?: \S+){0,3}$/u.test(loose(text));
 /** One word in common, without its «ال» and «و». */
 export const sameTrade = (one: string, other: string): boolean => { const words = (text: string): string[] => loose(text).split(' ').map(word => word.replace(/^(?:وال|ال|و)(?=\S{3})/u, '')).filter(word => word.length > 2), known = words(other); return words(one).some(word => known.includes(word)); };
 /** «ابعتلي لما ينزل حاجة» under a list they do not want, or «بلّغني» alone, our own word for it (heard once as asking for a person). «عرّفني المرتب» there is a question. */
-export const asksToWatch = (text: string): boolean => /^(?:(?:طيب|تمام|ماشي|خلاص|لا|يبقي) )*(?:بلغني|بلغيني|ابلغني|بلغوني)(?: (?:ممكن|لو سمحت\S?|بقي))?$/u.test(loose(text)) || (wantsWatch(text) || /(?:^| )[وف]?[تب]?(?:بلغ|ابلغ|عرف|ابعت|بعت|قول|كلم|نبه|راسل)\S*(?= |$)/u.test(loose(text))) && /(?:^| )(?:لما|اول ما|لو|ساعه ما) (?:\S+ ){0,2}(?:ينزل|نزل|نزلت|تنزل|يجي|(?:يجي|جا|ينزل|يظهر)ل?(?:ك|كم|كو|كوا)|تلاقي|تلاقوا?|لقيت|لقيتوا?|يظهر|يبقي في|يكون في)(?= |$)/u.test(loose(text));
+export const asksToWatch = (text: string): boolean => !ASKS_HOW.test(loose(text)) && (/^(?:(?:طيب|تمام|ماشي|خلاص|لا|يبقي) )*(?:بلغني|بلغيني|ابلغني|بلغوني)(?: (?:ممكن|لو سمحت\S?|بقي))?$/u.test(loose(text)) || (wantsWatch(text) || /(?:^| )[وف]?[تب]?(?:بلغ|ابلغ|عرف|ابعت|بعت|قول|كلم|نبه|راسل)\S*(?= |$)/u.test(loose(text))) && /(?:^| )(?:لما|اول ما|لو|ساعه ما) (?:\S+ ){0,2}(?:ينزل|نزل|نزلت|تنزل|يجي|(?:يجي|جا|ينزل|يظهر)ل?(?:ك|كم|كو|كوا)|تلاقي|تلاقوا?|لقيت|لقيتوا?|يظهر|يبقي في|يكون في)(?= |$)/u.test(loose(text)));
 export const wantsPlans = (text: string): boolean => /(?:^| )(?:باقات|باقه|الباقات|الباقه|مده اطول|فتره اطول|اكتر من اسبوع|مدد|المدد)(?: |$)/u.test(loose(text));
 export const writeItForMe = (text: string): boolean => /(?:^| )(?:اكتب\S{0,3} (?:انت|انتي|انتم|انتو)|انت (?:اللي )?(?:تكتب|اكتب)\S*|اكتبه|اكتبها|اكتبهم|مش عارف\S?|صعب\S?|معرفش)(?: |$)/u.test(loose(text));
 export const finished = (text: string): boolean => /^(?:انا )?(?:خلصت|خلاص|خلصت خلاص|خلاص كده|كده خلاص|كده تمام|تمام كده|بس كده|تم|خلصت كل حاجه|دي كل حاجه|ده كل حاجه)$/u.test(loose(text));
+/** «معنديش ملف قديم», «مش لاقي السي في». */
+export const noOldFile = (text: string): boolean => /(?:^| )[وف]?(?:م?ا?معنديش|ما ?عنديش|معندي|مفيش|معييش|معيش|ماليش|(?:مش|مو) (?:عندي|معايا|معاي|موجود|لاقي\S*)|ضاع|من غير|بدون)(?: \S+){0,2} \S{0,2}(?:ملف|ملفات|cv|سيره|سيفي)(?= |$)/u.test(loose(text));
 /** The way they want to give their data, in words. */
 export function saidMethod(text: string): 1 | 2 | 3 | null {
   const value = loose(text);
-  if (value.split(' ').length > 12) return null;
+  // «هو لازم ابعت ملف قديم؟», «معنديش ملف قديم», «مش موافق تبعتلي كل الأسئلة مرة واحدة», «الوظيفة التانية»: a way named is not a way chosen.
+  if (value.split(' ').length > 12 || isQuestion(text) || noOldFile(text) || /(?:^| )[وف]?(?:لازم|بلاش|لا|(?:مش|مو|غير) (?:موافق\S?|عايز\S?|عاوز\S?|حابب|حابه|ه?ينفع|لازم|هبعت|هقدر))(?= |$)/u.test(value)) return null;
   if (/سوال سوال|سوال ورا سوال|اسالني|اسئلني|واحد واحد|واحده واحده|خطوه خطوه/u.test(value)) return 1;
   if (/مره واحده|كلهم مع بعض|كل (?:ال)?(?:اسئله|اسيله)/u.test(value)) return 2;
   return /(?:^| )cv(?: |$)|ملف|سيره/u.test(value) && /قديم|عندي|معايا|جاهز|ابعت|هبعت|اللي بعت/u.test(value) ? 3 : null;

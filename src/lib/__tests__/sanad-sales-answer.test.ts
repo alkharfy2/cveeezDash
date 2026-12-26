@@ -49,6 +49,11 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
     const bare = { kind: 'answer', textAr: 'معاك حق تحذر. والأسبوع بـ250 بس.' }; assert.equal(await afterNo('مش محتاج واحد نصاب', [copy.SAID_NO_FACT], bare, calm), calm.textAr);
     // Other words were asked for, never another reading of the message: a «subscribe» would open the payment for somebody who said no.
     for (const kind of ['subscribe', 'goodbye', 'staff', 'discount']) { assert.equal(await afterNo('مش محتاج واحد نصاب', [copy.SAID_NO_FACT], sells, { kind }), sells.textAr, kind); assert.deepEqual(await again(['one', [late, { kind }]]), ['one,one', 'rejected', 'one'], kind); }
+    // Nor under an «x»: the first reading of the message stands.
+    for (const kind of ['subscribe', 'goodbye']) assert.deepEqual(await again(['one', [empty, { kind }]]), ['one,one', 'rejected', 'one'], kind);
+    // Naming the subscription or their pocket asks for no price.
+    for (const question of ['مش مطمن للاشتراك ده', 'معيش فلوس والله']) assert.equal(await afterNo(question, [copy.SAID_NO_FACT], sells, calm), calm.textAr, question);
+    for (const question of ['هو الاشتراك كام', 'يعني لازم ادفع؟', 'الاشتراك بيكون ازاي']) assert.equal(await afterNo(question, [copy.SAID_NO_FACT], sells, calm), sells.textAr, question);
     // One message costs three requests at most.
     assert.deepEqual(await again(['one', [empty, late, empty, full]]), ['one,one,one', 'rejected', 'one']);
     // Nobody answers the second time: the first verdict stands, it is not «the service is down».
@@ -78,8 +83,8 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   assert.equal(safeAnswer('البحث كل يوم مجانًا مع الاشتراك.', at('search')), null, 'the daily search is paid at every step');
   const early = 'فاهمك، لازم ترجعي قبل الساعة 4 عشان الأولاد.'; assert.equal(safeAnswer(early, at('jobs', 'لازم ارجع قبل ٤ عشان العيال')), early); assert.equal(safeAnswer(early, at('jobs', 'معايا عيال')), null);
   // Dec 26: a promise of the daily search to somebody with no subscription.
-  for (const promise of ['أنا هدوّر كل يوم عمل على شغل الأمن في القاهرة.', 'ولو لقيت حاجة مناسبة أوصّلهالك هنا.', 'أول ما ينزل إعلان مناسب هبعتهولك.', 'هدوّرلك في القاهرة كل يوم.', 'كل يوم هدوّرلك على شغل مناسب ليك.', 'هبعتلك أول ما ينزل إعلان مناسب ليك.', 'هبحثلك كل يوم عن شغل مناسب.', 'هدوّرلك كل يوم من غير اشتراك.']) for (const step of ['search', 'jobs', 'consent'] as const) assert.deepEqual(reviewAnswer(promise, at(step, 'مفيش حاجة مفيدة')), { rejected: 'later_promise' }, promise);
-  for (const fine of ['سند بيدوّر على الوظايف في أكتر من موقع كل يوم عمل.', 'اكتبلي الشغل والمحافظة وأدوّرلك فيها مجانًا.', 'الوظايف اللي فوق نزلتها شركات.', 'التقديم بيتعمل بعد ما تختار الوظيفة.', 'لو لقيت وظيفة تعجبك ابعتلي رقمها.', 'لو تحب أبلّغك أول ما ينزل إعلان مناسب، اكتب «بلّغني».', 'هبعتلك أقرب الوظايف لما تكتب المحافظة.']) assert.equal(safeAnswer(fine, at('jobs', 'مفيش حاجة مفيدة')), fine, fine);
+  for (const promise of ['أنا هدوّر كل يوم عمل على شغل الأمن في القاهرة.', 'ولو لقيت حاجة مناسبة أوصّلهالك هنا.', 'أول ما ينزل إعلان مناسب هبعتهولك.', 'هدوّرلك في القاهرة كل يوم.', 'كل يوم هدوّرلك على شغل مناسب ليك.', 'هبعتلك أول ما ينزل إعلان مناسب ليك.', 'هبحثلك كل يوم عن شغل مناسب.', 'هدوّرلك كل يوم من غير اشتراك.', 'مش لازم تشترك عشان هدورلك كل يوم.', 'بلغني بمحافظتك وهدورلك كل يوم.', 'هدورلك كل يوم حتى لو ما اشتركتش.', 'مش بس هدوّرلك كل يوم، هكتبلك كمان.']) for (const step of ['search', 'jobs', 'consent'] as const) assert.deepEqual(reviewAnswer(promise, at(step, 'مفيش حاجة مفيدة')), { rejected: 'later_promise' }, promise);
+  for (const fine of ['سند بيدوّر على الوظايف في أكتر من موقع كل يوم عمل.', 'اكتبلي الشغل والمحافظة وأدوّرلك فيها مجانًا.', 'الوظايف اللي فوق نزلتها شركات.', 'التقديم بيتعمل بعد ما تختار الوظيفة.', 'لو لقيت وظيفة تعجبك ابعتلي رقمها.', 'لو تحب أبلّغك أول ما ينزل إعلان مناسب، اكتب «بلّغني».', 'هبعتلك أقرب الوظايف لما تكتب المحافظة.', 'مش هبحثلك كل يوم.', 'مش هبعتلك أول ما ينزل إعلان.', 'كل يوم عمل بنبحث في مواقع التوظيف.']) assert.equal(safeAnswer(fine, at('jobs', 'مفيش حاجة مفيدة')), fine, fine);
   const theirCv = 'الـCV بيتكتب من خبرتك الحقيقية بس، وانت بتراجعه.'; assert.equal(safeAnswer(theirCv, at('search')), theirCv);
   const only = 'بياناتك بنستخدمها بس عشان نفحص الـCV بتاعك.'; assert.equal(safeAnswer(only, at('consent')), null, 'the companies are a use too');
   // The search does not follow hours, and the open question stands right under the answer.
