@@ -645,6 +645,15 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     if (!s.synthetic) s.cvDraft = [s.cvDraft, theirs(text)].filter(Boolean).join('\n').slice(-FUNNEL_LIMITS.maxCvDraftChars);
   }
   const describesWork = (text: string): boolean => experienceDetail(text) || !!searchChoices(text).field || !!searchChoices(text).place;
+  /** After the yes, a few words about their work are kept and only the rest is asked for: «دليفري 19 الجيزة» got the whole question again (Dec 26). False: nothing of their work is in them. */
+  async function partOfTheirWork(text: string): Promise<boolean> {
+    if (entitled() || s.synthetic || s.fieldPick || text.trim().length >= FUNNEL_LIMITS.minCvTextChars || asksSomething(text) || grammar.looksLikeJobPost(text) || !describesWork(text)) return false;
+    const asked = !!s.cvDraft; keepDraft(text);
+    if ((s.wantedField || searchChoices(s.cvDraft!).field) && experienceDetail(s.cvDraft!)) { s.cvParts.push(textPart(s.cvDraft!, 'text')); await runExtraction(false); }
+    else if (asked) await unknown(copy.ASK_EXPERIENCE_REASK);
+    else { s.unknownCount = 0; reply(copy.ASK_EXPERIENCE); }
+    return true;
+  }
   function searchFacts(): string | null {
     const js = s.jobSearch;
     if (s.synthetic || !js?.offeredFor) return null;
@@ -912,13 +921,15 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     return { kind, text: bounded.text, ...(bounded.truncated ? { truncated: true } : {}), fileId: null, mimeType: null,
       bytes: 0, pages: null, inboundId: inboundId!, atMs: now };
   }
+  async function askToWrite(): Promise<false> { await unknown(copy.ASK_EXPERIENCE_REASK); return false; }
   async function transcribeVoice(m: InboundMessage, cvIntake = false, replacement = false): Promise<string | null> {
     // «مش عايز ذكاء اصطناعي» holds after the consent as well: nothing of theirs goes to a model that listens.
     if (s.synthetic || s.noReading) { reply(copy.WRITE_PLEASE); return null; }
     if (!s.consent) { reply(copy.CONSENT_REASK); return null; }
     if (!m.file || m.file.durationBoundSec == null) { reply(copy.VOICE_FORMAT); return null; }
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
-    if (cvIntake && !await claimExtraction(replacement)) return null;
+    // At the limit what they write is enough (`runExtraction`), so they are asked to write it.
+    if (cvIntake && !await claimExtraction(replacement, s.stage === 'awaiting_cv' ? askToWrite : undefined)) return null;
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
     // Audit #14 (Dec 21): a free intake's claim is for reading a CV. A voice note that yields no CV text (no transcript
     // for any reason, or a transcript that is a command/question) gives it back, so two outages cannot burn both
@@ -961,7 +972,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     return 'retry';
   }
   function clearRetry(kind: 'master' | 'extraction'): void { if (s.outageRetry?.kind === kind) s.outageRetry = null; }
-  async function claimExtraction(replacement: boolean): Promise<boolean> {
+  async function claimExtraction(replacement: boolean, /** At the limit of free readings, before there is a card. */ instead?: () => Promise<boolean>): Promise<boolean> {
     // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
     if (entitled()) return true;
     const claim = await service('claimExtraction', () => services.claimExtraction({ replacement }), null);
@@ -973,6 +984,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       else if (s.profile) {
         purgePending(); showCard(copy.ATTEMPTS_USED + '\n'); go('card');
       }
+      else if (claim.reason === 'attempts' && instead) return instead();
       else await extractionFailed(claim.reason);
       return false;
     }
@@ -1020,13 +1032,19 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     if (!s.consent) { toConsent(); return; }
     const recoveringMaster = entitled() && onboarded() && s.master?.status === 'failed' && !s.cvSource?.length;
     event('cv_received', { parts: s.cvParts.length });
-    if (!preClaimed && !await claimExtraction(replacement)) return;
+    // The card from their own words, when no model reads them: an outage, the limit of free readings, or a second «this is no CV» about what they wrote.
+    // Only when they told their work: a question typed after a search is no card of the field they searched in.
+    const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text' || part.kind === 'voice_transcript'), said = typedOnly ? s.cvParts.map(part => part.text ?? '').join('\n') : '';
+    const describing = typedOnly && s.stage === 'awaiting_cv' && !replacement && !entitled() && !s.synthetic && !s.fieldPick && !guided.active();
+    const ownWords = () => describing && experienceDetail(said) && !asksSomething(said.split('\n').at(-1)!) ? profileFromWords(s.cvParts, s.wantedField ?? null) : null;
+    let limit = false;
+    if (!preClaimed && !await claimExtraction(replacement, describing ? async () => { if (ownWords()) return limit = true; if (describesWork(said)) s.cvDraft = said.slice(-FUNNEL_LIMITS.maxCvDraftChars); purgePending(); return askToWrite(); } : undefined)) return;
     // An attempt counts only when a provider produced something (an answer, or an invalid one). An outage
     // («unavailable», e.g. an overloaded provider), a budget denial, no provider or a local precheck gives the
     // claim back — except a voice intake's own claim, whose transcription already ran.
     const outage = (e: string): boolean => ['unavailable', 'budget_exhausted', 'no_provider', 'precheck'].includes(e);
     const giveBack: boolean[] = [];
-    let r: ExtractOutcome = await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+    let r: ExtractOutcome = limit ? { ok: false, error: 'not_cv' } : await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
     if (!r.ok && outage(r.error) && !preClaimed && !entitled()) giveBack.push(replacement);
     // Only an invalid answer is retried. An outage is not: each attempt already walks the whole provider ladder,
     // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
@@ -1037,7 +1055,8 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       if (!r.ok && outage(r.error) && !entitled()) giveBack.push(false);
     }
     for (const rep of giveBack) await service('releaseExtraction', () => services.releaseExtraction({ replacement: rep }), undefined);
-    const fromWords = !r.ok && outage(r.error) && r.error !== 'precheck' && !entitled() && !s.synthetic ? profileFromWords(s.cvParts, s.wantedField ?? null) : null;
+    const fromWords = r.ok ? null : outage(r.error) && r.error !== 'precheck' && !entitled() && !s.synthetic ? profileFromWords(s.cvParts, s.wantedField ?? null)
+      : r.error === 'not_cv' && (limit || s.cvDraft) ? ownWords() : null;
     if (fromWords) { r = { ok: true, profile: fromWords }; event('card_from_words'); }
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
@@ -1056,7 +1075,10 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
           reply([copy.REPLACEMENT_REJECTED, stagePrompt()].filter(Boolean).join('\n'));
           return;
         }
-        const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text' || part.kind === 'voice_transcript');
+        if (describing && r.error === 'not_cv' && !s.cvDraft && !asksSomething(said) && !grammar.looksLikeJobPost(said) && describesWork(said)) {
+          // They named their work and nothing more: it is kept, and what is missing is asked for.
+          keepDraft(said); purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error }); reply(copy.ASK_EXPERIENCE); return;
+        }
         reply(typedOnly ? copy.NOT_CV_TEXT : r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
       } else { clearRetry('extraction'); await extractionFailed(r.error); }
@@ -1244,7 +1266,16 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       }
     } else if (m.kind === 'voice') {
       const text = await transcribeVoice(m, true, replacement);
-      if (text !== null) { s.cvParts.push(textPart(text, 'voice_transcript')); await runExtraction(replacement, true); }
+      if (text === null) return;
+      const describing = !replacement && s.stage === 'awaiting_cv' && !entitled(), short = text.trim().length < FUNNEL_LIMITS.minCvTextChars;
+      // «ألو» and «دليفري من الجيزة» are no CV to read, spoken or typed: neither costs one of the two free readings.
+      if (describing && short && !(s.cvDraft && experienceDetail(text))) {
+        await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
+        if (!await partOfTheirWork(text)) await unknown(copy.NOT_CV_TEXT);
+        return;
+      }
+      if (describing && s.cvDraft) keepDraft(text);
+      s.cvParts.push(textPart(describing && s.cvDraft || text, 'voice_transcript')); await runExtraction(replacement, true);
     }
   }
 
@@ -2976,6 +3007,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
           keepDraft(m.text); s.cvParts.push(textPart(s.cvDraft, 'text')); await runExtraction(false);
         } else if (!entitled() && m.text.trim().length < FUNNEL_LIMITS.minCvTextChars && outsideCurrentFields(m.text)
           && !searchChoices(m.text).field && !/[?؟]/u.test(m.text)) { keepDraft(m.text); await outsideFields(); }
+        else if (await partOfTheirWork(m.text)) break;
         else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
           if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
           s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);

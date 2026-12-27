@@ -1202,7 +1202,9 @@ async function main(): Promise<void> {
       const s = state(stage); const f = fake({ claims: [{ ok: false, reason }] });
       const r = await run(s, inbound('', 'voice', file('voice')), f);
       assert.equal(count(f, 'transcribe'), 0); assert.equal(count(f, 'extractCv'), 0);
-      assert.equal(reason === 'used' ? r.state.stage : r.handoff?.reason, reason === 'used' ? 'paywall' : 'extraction_failed');
+      // At the limit what they write is enough, so they are asked to write it; nobody is called for it.
+      if (reason === 'attempts' && stage === 'awaiting_cv') { assert.equal(r.handoff, null); assert.equal(text(r), copy.ASK_EXPERIENCE_REASK); }
+      else assert.equal(reason === 'used' ? r.state.stage : r.handoff?.reason, reason === 'used' ? 'paywall' : 'extraction_failed');
     }
     for (const error of ['budget_exhausted', 'no_provider', 'unavailable'] as const) {
       const f = fake({ voice: { ok: false, error } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);

@@ -20,7 +20,7 @@ export const job = (n: number, over: Partial<JobSuggestion> = {}, ad: NonNullabl
   found: { vacancyId: `v${n}`, track: 'operations', roleId: null, ad: { ...(n === 1 ? { salaryAr: '7000 جنيه', degreeAr: 'متوسط' } : {}), ...ad } }, ...over,
 } as JobSuggestion);
 
-export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string[] | null; profile?: ExtractedProfile; staff?: boolean; claim?: 'used'; terms?: typeof TERMS | null; phone?: string | null;
+export interface ChatConfig { jobs?: (JobSuggestion[] | null)[]; duties?: string[] | null; profile?: ExtractedProfile; staff?: boolean; claim?: 'used' | 'attempts'; terms?: typeof TERMS | null; phone?: string | null;
   /** #176: the classic chat, whether the reading is on, what the reader says of each message, and what the model answers. */
   style?: FunnelState['style']; reads?: true; reader?: (input: ReaderInput) => Partial<Reading> | null; answer?: (question: string) => string | SalesAnswer | null;
   /** #177: what is heard in the next voice note; null = it cannot be heard. */
