@@ -411,6 +411,24 @@ async function heardFromTheStart() {
   const typedList = await list(); await typedList.say('موافق'); assert.ok(typedList.state.consent);
 }
 
+/** After the yes: what they said of their work is kept, only the rest is asked for, and two readings that found no CV do not end the chat (Dec 26: «دليفري، 19، الجيزة» got the whole question again, twice, and then «حصلت مشكلة عندي»). */
+async function keepsWhatTheyTold() {
+  let next = ''; const agreed = async (over: ChatConfig = {}) => { const c = chat({ style: 'classic', voice: () => next, ...over }); await c.say('السلام عليكم'); await c.say('1');
+    c.state = { ...c.state, stage: 'awaiting_cv', consent: { version: 'consent-v5', atMs: c.now, inboundId: 'yes', reply: 'موافق' }, jobSearch: null, processingNotice: null, unknownCount: 0 }; return c; };
+  const heard = async (c: ReturnType<typeof chat>, said: string) => { next = said; return c.send('voice'); };
+  const c = await agreed(); assert.equal(await c.say('دليفري\n19\nالجيزة'), copy.ASK_EXPERIENCE); assert.equal(await c.say('تمام'), copy.ASK_EXPERIENCE_REASK); assert.equal(count(c, 'extractCv'), 0);
+  const card = await c.say('خبرة سنتين'); assert.equal(c.state.stage, 'card'); for (const known of ['مندوب توصيل', 'سنتين', 'الجيزة']) has(card, known); assert.equal(c.state.cvDraft, null);
+  for (const [first, last, known] of [['مشرف قسم مخبوزات', '5 سنين خبرة', '5 سنين'], ['انا سائق معايا رخصة تانية', 'بقالي 4 سنين', 'سائق'], ['نجار من المنيا', 'كاشير 3 سنين', 'كاشير']]) { const one = await agreed(); assert.equal(await one.say(first), copy.ASK_EXPERIENCE, first); has(await one.say(last), known); assert.equal(one.state.stage, 'card', first); }
+  // Spoken, it is the same: a few words cost no reading of a CV, and the second note completes the first.
+  const spoken = await agreed(); assert.equal(await heard(spoken, 'دليفري من الجيزة'), copy.ASK_EXPERIENCE); assert.equal(await heard(await agreed(), 'ألو'), copy.NOT_CV_TEXT); assert.equal(count(spoken, 'extractCv'), 0); has(await heard(spoken, 'عندي خبرة سنتين في التوصيل ومعايا موتوسيكل'), 'مندوب توصيل'); assert.equal(spoken.state.stage, 'card');
+  // A long message that a model calls no CV: their work is kept all the same. A question after a search is no card of the field they searched in.
+  const long = await agreed(); assert.equal(await heard(long, 'عايز اشتغل دليفري في الجيزة لو سمحت شوفلي حاجة كويسة'), copy.ASK_EXPERIENCE); assert.equal(count(long, 'extractCv'), 1); assert.ok(long.state.cvDraft?.includes('دليفري'));
+  const none = await agreed(); assert.equal(await none.say('هوا انا يعني كتبتلك كل بياناتي هاتعملولي انتوا ايه بالظبط دلوقتي'), copy.NOT_CV_TEXT); assert.equal(none.state.cvDraft ?? null, null);
+  const asks = await agreed(); asks.state.wantedField = { track: 'accounting', roleId: null } as never; asks.state.cvDraft = 'المجال المطلوب: محاسبة'; await asks.say('طب انتوا بتاخدوا كام نسبة من المرتب بتاعي كل شهر'); assert.notEqual(asks.state.stage, 'card');
+  // No free reading left: the card comes from what they wrote, without a model, and nobody is told of a problem.
+  const last = await agreed({ claim: 'attempts' }); assert.equal(await heard(last, 'أي كلام'), copy.ASK_EXPERIENCE_REASK); assert.equal(await last.say('دليفري من الجيزة'), copy.ASK_EXPERIENCE); has(await last.say('خبرة سنتين'), 'مندوب توصيل'); assert.equal(last.state.stage, 'card'); assert.equal(count(last, 'extractCv') + count(last, 'transcribe'), 0); assert.ok(!last.events.includes('staff_told') && !last.events.includes('handoff'));
+}
+
 /** The consent: only their own words give it or refuse it, whatever the model heard. */
 async function consentStaysTheirs() {
   for (const act of ['yes', 'pick', 'no', 'goodbye', 'tell', 'unclear'] as const) {
@@ -558,7 +576,7 @@ async function nearIsNoPlace() {
 
 async function main() {
   everyJobComesBack(); reports(); fastPath(); objections(); notes(); plans(); theFile();
-  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await heardFromTheStart(); await consentStaysTheirs(); await onlyAPlainYes(); await aiOffIsSaid(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
+  await firstMessage(); await guidedTalk(); await bothAndClosed(); await whyNone(); await menuListens(); await noticeOnce(); await neverTwice(); await nearIsNoPlace(); await realMorning(); await heardFromTheStart(); await keepsWhatTheyTold(); await consentStaysTheirs(); await onlyAPlainYes(); await aiOffIsSaid(); await whoIsRead(); await dataQuestions(); await theirOwnYes();
   console.log('✓ reader: every job and city comes back, the notice once, questions answered, and the yes, the money and the stop stay theirs');
 }
 main().catch(error => { console.error(error); process.exit(1); });
