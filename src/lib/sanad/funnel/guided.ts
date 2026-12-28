@@ -240,7 +240,8 @@ export function createGuided(c: GuidedContext) {
     if (minor() && hear.wasYears(text, s().toldAge ?? who().age!)) { delete s().toldAge; delete state.age; if (data) delete data.age; }
     // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, or what they say when it is the question. The rest is their answer.
     if (step === 'questions' || step === 'old_cv') {
-      const told = hear.labelledAge(text), here = told ?? hear.myAge(text) ?? (state.ask === 'age' && step === 'questions' ? hear.youngFirst(text) : null);
+      const told = hear.labelledAge(text), here = told ?? hear.myAge(text) ?? (step !== 'questions' ? null : state.ask === 'age' ? hear.youngFirst(text)
+        : (state.ask ?? 'name') === 'name' && text.includes('\n') ? text.split('\n').map(line => /^\D*\d{2}\D*$/u.test(line) ? hear.youngFirst(line) : null).find(one => one !== null) ?? null : null);
       if (here !== null) s().toldAge = here; if (told !== null) cv().age = told; return;
     }
     const lines = step === 'together' ? text.split('\n') : [text];
