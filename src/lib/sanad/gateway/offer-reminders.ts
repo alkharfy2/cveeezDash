@@ -3,6 +3,8 @@ import { runFunnelTurn } from '../funnel/runner';
 import { conversationRef, type Conversation } from '../funnel/store';
 import { customerTrack } from '../funnel/guided-state';
 import type { JobSearch } from '../funnel/types';
+import { awaitingFirstList } from '../plans/subscription';
+import type { Subscription } from '../plans/types';
 import { offerTerms, paymentMethodsFor, readSanadPlans } from '../plans/config';
 import { sanadLog } from '../redact';
 import { mobilesIn, OFFER_REMINDER } from '../funnel/copy';
@@ -21,7 +23,8 @@ export interface OfferReminderList {
   /** `text`: the owner approved these exact words for this one customer (#147); without it everybody gets `OFFER_REMINDER`.
    * `field`: with that text, the field they asked for first and which opened since. */
   /** `back`: a chat the staff hold goes back to Sanad (#148). `answer` reads what they wrote and nobody answered; `quiet` says nothing until they write again. */
-  items: { id: string; answer?: boolean; text?: string; field?: JobSearch['field']; back?: 'answer' | 'quiet' }[];
+  /** `subscriber`: with `text`, for one paying customer after their first list has reached them (#184). It waits for the list, and names no price and no number. */
+  items: { id: string; answer?: boolean; text?: string; field?: JobSearch['field']; back?: 'answer' | 'quiet'; subscriber?: true }[];
   results?: string[];
 }
 
@@ -43,7 +46,12 @@ export async function runOfferReminders(deps: Omit<GatewayActionDeps, 'runtimeFr
     let outcome: string;
     try { outcome = await remindOne(deps, due.item, due.list, opts); }
     catch { outcome = 'failed'; sanadLog.warn('gateway:offer-reminder', 'turn_failed'); }
-    await db.runTransaction(async tx => { tx.update(ref, { results: [...((await tx.get(ref)).data()?.results ?? []), outcome] }); });
+    await db.runTransaction(async tx => {
+      const now = (await tx.get(ref)).data() as OfferReminderList | undefined;
+      // Nothing was sent: they keep their place until the list is over.
+      if (outcome.startsWith('waiting:')) tx.update(ref, { items: [...(now?.items ?? []), due.item] });
+      else tx.update(ref, { results: [...(now?.results ?? []), outcome] });
+    });
     return outcome;
   } catch { sanadLog.error('gateway:offer-reminder', 'pass_failed'); return null; }
 }
@@ -57,10 +65,11 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if (!g || !s?.convId || !sessions.has(session)) return 'skipped:chat';
   if ((await db.collection(SANAD_GATEWAY_SESSIONS_COLLECTION).doc(session).get()).data()?.mode !== 'live') return 'skipped:session';
   const wroteAtMs = timestampMs(g.lastInboundAt);
-  if (wroteAtMs === null || wroteAtMs > list.listedAtMs) return 'skipped:wrote';
+  if (wroteAtMs === null || !item.subscriber && wroteAtMs > list.listedAtMs) return 'skipped:wrote';
   if ((s.lastStaffMessageAtMs ?? 0) > list.listedAtMs) return 'skipped:staff';
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
   if (!conv || conv.gateway?.conversationId !== item.id) return 'skipped:chat';
+  if (item.subscriber) return tellSubscriber(deps, item, list, { nowMs, g, s, conv, runtime, wroteAtMs });
   // Nothing is sold to a subscriber; their chat can still come back to Sanad (#180).
   if (!item.back && (conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists)) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
@@ -98,5 +107,20 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if (s.owner === 'human') await performGatewayAction({ ...deps, runtimeFresh: () => readSanadRuntimeFresh(deps.env, db) },
     { conversationId: item.id, action: 'return', uid: 'sanad-offer-reminder', role: 'system', atMs: nowMs, quiet: true });
   const done = await turn({ ...deps, runtime, nowMs: nowMs + 1 }, { ...request, input: { kind: 'offer_reminder', reminderId: list.listId, atMs: nowMs + 1, ...(item.text === undefined ? {} : { text, ...(item.field ? { field: item.field } : {}) }) } });
+  return done.status === 'ok' ? done.replies.length ? 'sent' : 'skipped:state' : `failed:${done.status}`;
+}
+
+/** Their list was late and the owner approved what to tell them. Right after a message of theirs, the reply to that one goes first. */
+async function tellSubscriber(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authorize'>, item: OfferReminderList['items'][number], list: OfferReminderList,
+  { nowMs, g, s, conv, runtime, wroteAtMs }: { nowMs: number; g: FirebaseFirestore.DocumentData; s: GatewaySanadField; conv: Conversation; runtime: Awaited<ReturnType<typeof readSanadRuntimeFresh>>; wroteAtMs: number }): Promise<string> {
+  const text = item.text ?? '', sub = (await deps.db.doc(`sanad_subscriptions/${s.convId}`).get()).data() as Subscription | undefined;
+  if (!text.trim() || /جنيه/u.test(text) || mobilesIn(text).length) return 'skipped:text';
+  if (!conv.state.paid || sub?.status !== 'active' || (sub.endsAtMs ?? 0) <= nowMs) return 'skipped:no_subscription';
+  if (g.optedOut || s.stopped || s.owner !== 'sanad') return 'skipped:owner';
+  if (awaitingFirstList(sub) || nowMs - wroteAtMs < 5 * 60_000) return 'waiting:list';
+  const { chatKey, numberKey } = gatewayIdentity(item.id, g);
+  const done = await (deps.turn ?? runFunnelTurn)({ ...deps, runtime, nowMs }, { transport: 'gateway', chatKey, numberKey,
+    gateway: { gatewayConversationId: item.id, session: String(g.channelNumberId), workId: null, messageDocId: null, storedFileId: null },
+    input: { kind: 'offer_reminder', reminderId: list.listId, atMs: nowMs, text, subscriber: true } });
   return done.status === 'ok' ? done.replies.length ? 'sent' : 'skipped:state' : `failed:${done.status}`;
 }

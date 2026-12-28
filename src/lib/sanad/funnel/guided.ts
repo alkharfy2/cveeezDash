@@ -509,7 +509,7 @@ export function createGuided(c: GuidedContext) {
     switch (one) {
       case 'name': {
         while (left.length && !/\d/u.test(left[0]) && first.split(/\s+/u).length < 2 && lines.length > 1) { lines = [`${lines[0]} ${left.shift()}`, ...left]; break; }
-        const name = lines[0].replace(/^\s*(?:انا|أنا|اسمي|إسمي|الاسم|الإسم)\s*:?\s+/u, '').replace(/[^\p{L}\s.'-]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+        const name = hear.nameIn(lines[0]);
         if (!retried && name.split(' ').length < 2 || name.length < 2 || hear.notAName(name)) return 'again';
         data.name = name.slice(0, 80); return { left };
       }
@@ -626,7 +626,7 @@ export function createGuided(c: GuidedContext) {
     if (grammar.isGreeting(text) || grammar.isCourtesy(text) && !(one === 'check' && grammar.isAcknowledgement(text)) || one !== 'duties' && grammar.looksLikeJobPost(text) || grammar.gmailConnectRequest(text) || grammar.gmailHelpRequest(text)) return true;
     if (grammar.comesLater(text) || grammar.waits(text)) return true;
     if (grammar.refusesTheTool(text) || grammar.leaves(text) && (one !== 'job' && one !== 'more' || /مش (?:عايز|عاوز|ه?[اك]?كمل|مكمل)/u.test(normalizeLoose(text))) || grammar.complaintRequest(text)) return true;
-    return hear.isQuestion(text) && !(one === 'duties' && hear.writeItForMe(text)) || grammar.paywallIntent(text) === 'price' && text.length < 40;
+    return hear.isQuestion(one === 'name' ? hear.plainNames(text) : text) && !(one === 'duties' && hear.writeItForMe(text)) || grammar.paywallIntent(text) === 'price' && text.length < 40;
   }
   async function complete(): Promise<void> {
     const st = s(), data = cv(), state = g(), js = search();

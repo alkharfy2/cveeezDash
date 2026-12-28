@@ -1,4 +1,4 @@
-import { normalizeLoose } from '../../funnel/arabic';
+import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { sanadLog } from '../redact';
 import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
@@ -8,7 +8,7 @@ import { ANY_FIELD, anyWork, asksForWork, asksWhatIsAvailable, ENTRY_TRACKS, exp
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, saidGender, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import { createGuided } from './guided';
-import { asksSomething, asksToSpeak, isQuestion, notSearched } from './guided-hear';
+import { asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames } from './guided-hear';
 import { forWomanAr, notSearchedAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
@@ -1360,16 +1360,18 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       master = current.master;
     }
     updateDraft(master);
-    if (m.interviewDone || i.endedEarly || i.asked >= INTERVIEW_CAP) { await endInterview(); return; }
-    let candidates = masterGaps(master, { years: s.profile?.years ?? null, freshGrad: i.freshGrad ?? (s.profile?.years ?? 1) < 1 });
+    // #184: whoever stops the questions early is still asked for the name; the CV is not made without one.
+    const over = i.endedEarly || i.asked >= INTERVIEW_CAP, nameGap: MasterGap = { kind: 'name' };
+    if (m.interviewDone || over && (master.sections.name || i.offered.includes(gapKey(nameGap)))) { await endInterview(); return; }
+    let candidates = over ? [nameGap] : masterGaps(master, { years: s.profile?.years ?? null, freshGrad: i.freshGrad ?? (s.profile?.years ?? 1) < 1 });
     const pending = i.pendingTasks; delete i.pendingTasks;
-    if (pending && (master.sections.experiences.find(x => x.id === pending.itemId)?.bullets.length ?? 2) < 2)
+    if (!over && pending && (master.sections.experiences.find(x => x.id === pending.itemId)?.bullets.length ?? 2) < 2)
       candidates = [{ ...pending, suggestion: true }, ...candidates];
     // Core gate: an unoffered missing core field must get a chance before rendering.
     // Graduates without jobs and mixed CVs still need the #94 summary offer.
     const canDraftSummary = services.polishMaster && master.lang !== 'mixed' && master.sections.experiences.length > 0;
     if (canDraftSummary) candidates = candidates.filter(g => g.kind !== 'summary');
-    for (const kind of missingCore(master)) {
+    for (const kind of over ? [] : missingCore(master)) {
       if (kind === 'summary' && canDraftSummary) continue;
       const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
       if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
@@ -1402,9 +1404,17 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     }
     await endInterview();
   }
+  const refusesName = (text: string): boolean => notAName(nameIn(text)) || isQuestion(plainNames(text)) || grammar.yesNo(text) !== null || nameIn(text).length < 2
+    || /^(?:كمل|تم|مفيش|اي اسم)$/u.test(normalizeLoose(text));
   async function interviewAnswer(text: string): Promise<void> {
     const m = s.master!, i = m.interview!, gap = i.current;
-    if (grammar.interviewEnd(text)) { if (i.current) i.skipped++; i.endedEarly = true; await advanceInterview(); return; }
+    const naming = gap?.kind === 'name' && !m.interviewDone, contact = /@|(?:\d[\s-]?){8}/u.test(normalizeDigits(text));
+    if (grammar.interviewEnd(text)) {
+      i.endedEarly = true;
+      if (naming) { reply(i.prompt = copy.interviewPrompt(gap, '')); return; }
+      if (i.current) i.skipped++;
+      await advanceInterview(); return;
+    }
     if (!gap || m.interviewDone) { await advanceInterview(); return; }
     if (i.question !== undefined && !questionReplyIsCurrent(i.question, message!)) {
       reply(i.prompt!); return;
@@ -1415,6 +1425,10 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     if (choice !== null && sent != null && (message!.atMs <= sent + SUGGESTION_GRACE_MS
       || !i.question && message?.quotedRef && i.promptMessageRef && message.quotedRef !== i.promptMessageRef)) {
       reply(i.prompt!); return;
+    }
+    // The name is the one question nobody skips (owner, Dec 29, #184), and «تخطي», «بلاش» or «ليه؟» is no name.
+    if (naming && (grammar.interviewSkip(text) || !contact && refusesName(text))) {
+      event('interview_name_asked_again'); reply(i.prompt = copy.interviewPrompt(gap, '')); return;
     }
     if (grammar.interviewSkip(text) || choice === 3) {
       i.skipped++;
@@ -1427,7 +1441,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
         }
       }
       const approvedLines = choice === 1 ? i.draft : undefined;
-      const answer = approvedLines ? approvedLines.join('\n') : text;
+      const answer = approvedLines ? approvedLines.join('\n') : naming && !contact ? nameIn(text) : text;
       // Audit #23 (Dec 21): over the correction limit is not a failed answer — no retry spent; take it in two parts.
       if (!approvedLines && answer.length > FUNNEL_LIMITS.maxCorrectionChars) {
         i.split = i.split ?? 'first'; reply(copy.INTERVIEW_TOO_LONG); return;
@@ -1437,14 +1451,15 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
-        const retry = gap.kind === 'contact' && grammar.malformedEmail(answer) ? copy.EMAIL_TYPO_HINT : copy.INTERVIEW_RETRY;
-        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${retry}\n\n${i.prompt}`); return; }
+        const retry = gap.kind === 'contact' && grammar.malformedEmail(answer) ? copy.EMAIL_TYPO_HINT : naming ? copy.INTERVIEW_RETRY_NAME : copy.INTERVIEW_RETRY;
+        // Only a fault of ours that lasts lets a CV go on without a name.
+        if (applied.error === 'unavailable' || ++i.attempts < (naming ? 4 : 2)) { reply(`${retry}\n\n${i.prompt}`); return; }
         // Final test, Dec 16: the languages answer failed twice and vanished; the customer thought it was saved.
         i.skipped++; reply(copy.INTERVIEW_GAVE_UP);
       } else {
         updateDraft(applied.master);
         if ((gap.kind === 'headline' || gap.kind === 'name') && !applied.master.sections[gap.kind]) {
-          if (++i.attempts < 2) { reply(i.prompt!); return; }
+          if (naming || ++i.attempts < 2) { reply(i.prompt!); return; }
           i.skipped++;
         } else if (i.split === 'first') {
           // Part one is saved; the same question stays open for part two.
@@ -1942,6 +1957,10 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     if (due.kind === 'master') await sendMaster(); else await runExtraction(!!due.replacement);
     const failed = !!result.handoff || result.events.some(e => ['master_failed', 'extraction_failed'].includes(e.name));
     event('outage_retry_result', { kind: due.kind, attempt: due.attempt, ok: !failed });
+    return finish();
+  }
+  if (input.kind === 'offer_reminder' && input.subscriber) {
+    if (s.owner === 'sanad' && s.paid && s.stage === 'active' && input.text && s.stoppedAtMs == null && !s.pendingControl && !erasureActive(s)) { reply(input.text); event('subscriber_told'); }
     return finish();
   }
   if (input.kind === 'offer_reminder') {
