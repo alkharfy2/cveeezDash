@@ -82,7 +82,7 @@ export function myAge(text: string): number | null {
     const n = +m[1], before = value.slice(0, m.index), explicit = /انا/u.test(m[0]);
     if (n < (explicit ? 11 : 14) || n > 75 || /(?:^| )(?:من|ساعه|وقت|لما|كنت|خبره|خبرتي|بقالي)$/u.test(before)) continue;
     if (/^ ?و/u.test(m[0]) && /(?:^| )و?(?:بدات|ابتديت|بديت|اشتغلت|نزلت|اتعلمت|سافرت|اتجوزت|كنت (?:شغال\S?|بشتغل))(?= |$)/u.test(before)) continue;
-    if (!explicit && (OTHERS.test(before) || has(withoutNoWork(value), WORK))) continue;
+    if (!explicit && has(withoutNoWork(value), WORK)) continue;
     return n;
   }
   const last = /(?:^| )و?انا (?:(?:بنت|ولد|شاب|شابه|طالب|طالبه) )?(?:عندي )?([1-7]\d)$/u.exec(value);
@@ -97,7 +97,7 @@ export function saidAge(text: string, asked = false, nowMs = 0): number | null {
   const told = withoutNoWork(value), bare = has(told, `${WORK}|مطلوب|يشترط|بيشترط|${RULE}|(?:من|طول) \\d{1,2} ?(?:سنه|عام)`) || MORE_THAN.test(value) ? null
     : /(?:^| )(?<!(?:^| )(?:لحد|لغايه|حتي|الي|لي|ل|من|فوق|تحت) )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value);
   // «والدي عنده 45 سنة», «20 سنة ابني» are no age of theirs; «35 سنة وعندي بنت» is.
-  if (bare) return OTHERS.test(value.slice(0, bare.index + 1)) || OTHERS.test(value.slice(bare.index + bare[0].length).split(' ').slice(0, 2).join(' ').replace(/^ و.*$/u, '')) ? null : fits(+bare[1]);
+  if (bare) return !FOR_THEM.test(value) && (OTHERS.test(value.slice(0, bare.index + 1)) || OTHERS.test(value.slice(bare.index + bare[0].length).split(' ').slice(0, 2).join(' ').replace(/^ و.*$/u, ''))) ? null : fits(+bare[1]);
   if (!asked) return null;
   const born = /(?<!\d)(19[4-9]\d|20[01]\d)(?!\d)/u.exec(value);
   if (born) return fits(new Date(nowMs).getUTCFullYear() - +born[1]);
@@ -106,7 +106,7 @@ export function saidAge(text: string, asked = false, nowMs = 0): number | null {
   return alone ? fits(+alone[1]) : null;
 }
 /** «هو لازم 18 سنة؟»: the rule of the subscription or of an ad, no age of theirs. */
-const RULE = 'لازم|شرط|الشرط|بشرط|الاشتراك|للاشتراك|اقل|ليه';
+const RULE = 'لازم|شرط|الشرط|بشرط|الاشتراك|اشتراك|للاشتراك|اقل|ليه';
 /** The age they are known by from here on. Told they are too young for us, «هو لازم 18 سنة؟» makes nobody eighteen: only their own age in their own words does. */
 export function ageNow(text: string, was: number | null | undefined): number | null {
   const age = saidAge(text);
@@ -118,6 +118,8 @@ export function ageNow(text: string, was: number | null | undefined): number | n
 }
 /** «والدي عنده 45 سنة», «عندي بنت في سن 17»: somebody else's age. «انا بنت عندي 17 سنة» is her own. */
 const OTHERS = /(?:^| )(?:[ولب]|ول)?(?:ابني|بنتي|ولدي|اولادي|عيالي|اخويا|اخوي|اختي|والدي|والدتي|ابويا|بابا|ماما|امي|جوزي|زوجي|مراتي|زوجتي|عمي|عمتي|خالتي|حفيدي|قريبي|قريبتي|صاحبي|صاحبتي|صديقي|صديقتي|عنده|عندها|عندهم|عندي (?:بنت|ولد|ابن|طفل|طفله|اخ|اخت|اولاد|عيال))(?= |$)/u;
+/** «عايز شغل لابني 24 سنة»: the job is for them, and so is the age. */
+const FOR_THEM = /(?:^| )(?:ال)?(?:شغل|شغلانه|وظيفه|عمل|فرصه)(?: \S+){0,3} ل(?:ابني|بنتي|اخويا|اخوي|اختي|جوزي|زوجي|مراتي|زوجتي)(?= |$)/u;
 /** «17 وعايز ادفع ازاي», when their age is the question. */
 export function youngFirst(text: string): number | null {
   const n = new RegExp(`^(?:(?:انا|عندي) )*(1[0-7])(?! ?(?:\\d|الف|الاف|جنيه|ساعه|ساعات|يوم|شارع))(?: ?(?:سنه|عام)(?= |$)${OF_WORK})?(?= |$)(?! (?:سنه|عام))`, 'u').exec(loose(text));
@@ -128,7 +130,7 @@ export const wasYears = (text: string, age: number): boolean => saidAge(text) ==
   && (saidYears(text) === age || has(loose(text), '(?:دي|دول|ده|قصدي|اقصد) (?:سنين |سنوات |سنه )?(?:ال)?(?:خبره|خبرتي)'));
 /** «سني 40», «عمري 15 سنة», «السن 42»: named as an age, and not the ad's («السن 20-30», «مطلوب … السن 25»). */
 export function labelledAge(text: string): number | null {
-  const value = loose(text), own = /(?:^| )و?(?:سني|عمري)(?: هو)? ?(\d{1,2})(?= |$)(?! (?:(?:ل|الي|لحد|لغايه|حتي) ?)?\d{2}(?= |$))/u.exec(value);
+  const value = loose(text), own = /(?:^| )و?(?:سني|عمري|ابلغ من (?:ال)?عمر)(?: هو)? ?(\d{1,2})(?= |$)(?! (?:(?:ل|الي|لحد|لغايه|حتي) ?)?\d{2}(?= |$))/u.exec(value);
   // «اشتغلت من سن 16 وعمري 32»: the one that says «my age». A child of ten is a child of ten.
   if (own) return +own[1] >= 6 && +own[1] <= 75 ? +own[1] : null;
   const found = [...value.matchAll(AGE_SAID)].find(one => !/(?:^| )(?:من|قبل|بعد|تحت|فوق)$/u.test(value.slice(0, one.index)));
