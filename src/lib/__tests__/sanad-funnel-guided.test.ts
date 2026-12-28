@@ -487,6 +487,24 @@ async function whoTheAdTakes() {
     const older = await c.say('لا قصدي سني 25'); lacks(older, YOUNG); has(older, 'اكتب رقمها');
   }
   { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); has(await c.say('16'), YOUNG); assert.equal(chosen(c), undefined); }
+  // The review of Dec 29: at the age question with the payment in it, below 14, in other words, and what is no age of theirs.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); const text = await c.say('أنا عندي 17 سنة، ادفع ازاي؟'); priced(text, 'the age question'); has(text, YOUNG); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); priced(await c.say('17 وعايز ادفع ازاي'), '17 وعايز ادفع ازاي'); }
+  for (const said of ['سني 13 ادفع ازاي', 'انا ١٧ سنة وعايز ادفع ازاي', 'عمري 12 سنة', 'والدي عنده 45 سنة وانا 16 سنة', 'سني 17، انتوا شركة حقيقية؟ ادفع ازاي؟']) { const c = await at(); await c.say('1'); const text = await c.say(said); priced(text, said); has(text, YOUNG); }
+  { const c = await at(); await c.say('سني 17'); for (const said of ['والدي عنده 45 سنة', 'اخويا 25 سنة هو اللي هيدفع', 'ادفع ازاي']) { const text = await c.say(said); priced(text, said); has(text, YOUNG); } }
+  for (const said of ['عندي بنت في سن 17 سنة وعايزة شغل من البيت', 'اشتغلت من سن 16 سنة وعمري 32 سنة', 'الشغل من سن 17 سنة؟']) { const c = await at(); lacks(await c.say(said), YOUNG); }
+  // Who we are and where their data goes are still answered, with the line under it and no price.
+  { const c = await at(); await c.say('سني 17'); const text = await c.say('انتوا شركة حقيقية؟'); has(text, 'مساعد الوظايف من CVeeez', YOUNG); priced(text, 'trust'); }
+  // An age under a picture counts from the next message on.
+  { const c = await at(); await c.send('image', 'سني 17'); const text = await c.say('1'); priced(text, 'a caption'); has(text, YOUNG); }
+  // Years of work taken for an age: they say so, and the search is back.
+  { const c = await at(); has(await c.say('عندي 16 سنة'), YOUNG); lacks(await c.say('لا قصدي خبرة 16 سنة'), YOUNG); }
+  // One age for both kinds of chat: an old CV brought them to the card, and the payment comes after it.
+  { const old = { track: 'sales', roleIds: ['sales_rep'], years: 2, cityText: 'القاهرة', governorate: 'cairo', metro: null, gender: null, militaryStatus: null, nationality: null, certificates: [], skills: [], currentEmployer: null, summaryAr: 'مندوب مبيعات', facts: [] };
+    const c = await at({ profile: old } as unknown as ChatConfig); await c.say('1'); await c.say('نبدأ'); await c.say('3'); await c.send('pdf'); assert.equal(c.state.stage, 'card'); await c.say('سني 17'); for (const said of ['ادفع ازاي', '1', 'صح', 'ادفع ازاي']) priced(await c.say(said), 'the card: ' + said); }
+  // The other answers of the same message stay.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); has(await c.say('17\nشبرا القاهرة\nبكالوريوس تجارة'), YOUNG); has(c.state.guided!.cv!.home!, 'شبرا'); has(c.state.guided!.cv!.education!, 'تجارة'); lacks(await c.say('لا سني 25'), YOUNG); }
+  { const c = await at({ voice: () => 'انا محمد حسن عمري 16 سنة ومعايا دبلوم' }); await c.say('1'); await c.say('نبدأ'); await c.say('2'); has(await c.send('voice'), YOUNG); assert.equal(c.state.guided!.cv!.notes?.length, 1, 'the words of the voice note are kept'); }
   { const c = await at(); await c.say('سني 18'); await c.say('2'); assert.equal(chosen(c) !== undefined || c.state.guided!.step === 'jobs', true); }
   { const c = await at(); await c.say('سني 17'); const text = await c.say('عايز اكلم موظف'); lacks(text, YOUNG); priced(text, 'a person'); assert.match(text, /للفريق/u, 'a person is still reached'); }
   console.log('✓ nobody gets the price of a job whose ad does not take them');

@@ -8,7 +8,7 @@ import { ANY_FIELD, anyWork, asksForWork, asksWhatIsAvailable, ENTRY_TRACKS, exp
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, saidGender, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import { createGuided } from './guided';
-import { asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames, saidAge } from './guided-hear';
+import { asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames, saidAge, wasYears } from './guided-hear';
 import { forWomanAr, notSearchedAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
@@ -592,15 +592,21 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     go('job_search'); settled = true; remember(message?.text ?? '', copy.TOO_YOUNG, false, true); reply(copy.TOO_YOUNG); event('too_young');
   }
   /** Before anything else reads the message. A person, their data, a complaint, money they sent and a CV order are answered as always; so is whoever has the account already. */
-  function underAge(text: string): boolean {
-    if (entitled() || paying() || s.payment?.screenshotAsked || !text.trim()) return false;
+  async function underAge(text: string): Promise<boolean> {
+    // A menu of ways to pay is no account yet.
+    const account = !!s.payment?.screenshotAsked || paying() && !s.payment?.choosing;
+    if (entitled() || account || !text.trim()) return false;
     const post = grammar.looksLikeJobPost(text) && !grammar.seeksWork(text), own = guided.begin() && guided.owns();
-    if (own) guided.remember(text); else { const age = post ? null : saidAge(text); if (age !== null) s.toldAge = age; }
+    if (own) guided.remember(text); else { const age = post ? null : saidAge(text); if (age !== null) s.toldAge = age; else if ((s.toldAge ?? 18) < 18 && wasYears(text, s.toldAge!)) delete s.toldAge; }
     if (own ? !guided.minor() : (s.toldAge ?? 18) >= 18) return false;
-    if (post || grammar.humanHandoffRequest(text) || grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.asksIfBot(text) || grammar.trustQuestion(text) || grammar.complaintRequest(text)
-      || grammar.paidUs(text) || grammar.paymentClaim(text) || grammar.refundOrCancel(text) || ['cv', 'linkedin'].includes(grammar.routingIntent(text) ?? '')) return false;
-    if (heard(copy.TOO_YOUNG) && (grammar.isAcknowledgement(text) || grammar.isCourtesy(text))) return rest(text);
-    if (own) guided.stopMinor(); else tooYoung();
+    if (post || grammar.humanHandoffRequest(text) || grammar.complaintRequest(text) || grammar.paidUs(text) || grammar.paymentClaim(text) || grammar.refundOrCancel(text)) return false;
+    // Their data, who we are, a bot or not: the answer as always, with the line under it. The fixed answers of the offer name the price.
+    const pays = grammar.asksHowToPay(text) || grammar.asksWhereToPay(text) || grammar.paywallIntent(text) !== null, asked = pays ? null
+      : grammar.privacyRequest(text, true) || grammar.dataQuestion(text) ? privacyDetails() : grammar.trustQuestion(text) || grammar.asksIfBot(text) ? copy.TRUST_ANSWER : null;
+    if (!pays && ['cv', 'linkedin'].includes(grammar.routingIntent(text) ?? '')) return false;
+    if (!asked && heard(copy.TOO_YOUNG) && (grammar.isAcknowledgement(text) || grammar.isCourtesy(text))) return rest(text);
+    if (own) await guided.stopMinor(text.trim()); else tooYoung();
+    if (asked) { const last = result.replies.at(-1); if (last?.kind === 'text') last.text = `${asked}\n\n${last.text}`; }
     return true;
   }
   /** The payment text is out: a receipt is asked only from somebody who has an account to pay to. */
@@ -961,7 +967,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       // Under the card a voice note may say nothing we can use: applyEdit decides whether it counts.
       if (s.stage !== 'card' && s.stage !== 'editing') s.unknownCount = 0;
       if (grammar.gmailDisconnectRequest(r.text)) { await release(); await disconnectGmail(); return null; }
-      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && (await answersErasure(r.text) || handleControl(r.text)) || await distressed(r.text) || underAge(r.text) || await guided.heard(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && (await answersErasure(r.text) || handleControl(r.text)) || await distressed(r.text) || await underAge(r.text) || await guided.heard(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
         await release(); return null;
       }
       return r.text;
@@ -2907,7 +2913,9 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   // After a no, «تمام» only closes the talk; «نبدأ», a job or the price opens it again.
   if (declined() && guided.owns() && m.kind === 'text' && grammar.isAcknowledgement(m.text) && !grammar.startsNow(m.text)) { rest(m.text); return finish(); }
   if (m.kind === 'text' && aiOff(m.text)) return finish();
-  if (m.kind === 'text' && underAge(m.text)) return finish();
+  if (m.kind === 'text' && await underAge(m.text)) return finish();
+  // «سني 17» under a picture counts from the next message on; the picture itself is taken as always.
+  if (m.kind !== 'text' && !entitled() && m.text.trim()) { const age = saidAge(m.text); if (age !== null) s.toldAge = age; }
   if (await readIt()) return finish();
   if (await guided.turn(m)) { interested(); return finish(); }
   if (m.kind === 'text' && (dropsEarlyAnswer(m.text) || await interceptPayment(m.text))) return finish();

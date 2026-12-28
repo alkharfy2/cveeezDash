@@ -237,19 +237,23 @@ export function createGuided(c: GuidedContext) {
     before ??= facts();
     const state = g(), { step, cv: data } = state;
     if (c.entitled() || step === 'pay' || step === 'done' || grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return;
-    // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, the rest is their answer.
-    if (step === 'questions' || step === 'old_cv') { const told = hear.labelledAge(text); if (told !== null) cv().age = told; return; }
+    if (minor() && hear.wasYears(text, s().toldAge ?? who().age!)) { delete s().toldAge; delete state.age; if (data) delete data.age; }
+    // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, or what they say when it is the question. The rest is their answer.
+    if (step === 'questions' || step === 'old_cv') {
+      const told = hear.labelledAge(text), here = told ?? (step === 'old_cv' ? hear.saidAge(text) : state.ask === 'age' ? hear.saidAge(text) ?? hear.youngFirst(text) : null);
+      if (here !== null) s().toldAge = here; if (told !== null) cv().age = told; return;
+    }
     const lines = step === 'together' ? text.split('\n') : [text];
     const age = lines.map(line => hear.saidAge(line) ?? (step === 'together' ? hear.listedAge(line, c.now) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
-    if (age != null) { state.age = age; if (data?.age !== undefined) data.age = age; }
+    if (age != null) { s().toldAge = state.age = age; if (data?.age !== undefined) data.age = age; }
     if (degree != null) state.degree = degree;
   }
   const who = (): { age?: number; degree?: Degree } => { const { age, degree, cv: data } = g(); return { age: data?.age ?? age, degree }; };
   const keepNote = (text: string): void => { cv().notes = [...cv().notes ?? [], text.slice(0, 2000)].slice(-12); };
-  const minor = (): boolean => !c.entitled() && (who().age ?? 18) < 18;
+  const minor = (): boolean => !c.entitled() && (s().toldAge ?? who().age ?? 18) < 18;
   /** Under 18 nothing is sold and no list is shown: how to apply comes with the subscription (#185). Another age they say opens the search again. */
-  function tooYoung(): void {
-    const state = g(), said = c.message?.text.trim();
+  function tooYoung(said = c.message?.text.trim()): void {
+    const state = g();
     // Their answers stay, for the day they say another age.
     if (state.step === 'together' && said) keepNote(said);
     const listed = new Set([...state.jobs ?? [], ...state.chosen ? [state.chosen] : []].map(job => job.vacancyId)); state.seen = (state.seen ?? []).filter(id => !listed.has(id));
@@ -305,7 +309,7 @@ export function createGuided(c: GuidedContext) {
     if (arabicOnly) js.arabicOnly = true;
     st.jobSearch = js;
     if (h.years !== undefined) state.years = h.years;
-    if (h.age !== undefined) state.age = h.age;
+    if (h.age !== undefined) s().toldAge = state.age = h.age;
     if (h.degree !== undefined) state.degree = h.degree;
     // «20 سنة», then «خبرة 20 سنة»: the first was no age either.
     if (state.age !== undefined && state.years !== undefined && state.age - state.years < 10) { if (h.age !== undefined && h.years === undefined) delete state.years; else delete state.age; }
@@ -531,7 +535,7 @@ export function createGuided(c: GuidedContext) {
       case 'age': {
         const age = hear.saidAge(first, true, c.now);
         if (age === null) return retried ? { left } : 'again';
-        data.age = age; return { left };
+        data.age = age; s().toldAge = age; return { left };
       }
       case 'home': {
         if (hear.saysNothing(first) || !retried && !customerPlace(lines.join(' ')).place) return 'again';
@@ -611,7 +615,6 @@ export function createGuided(c: GuidedContext) {
       const after = following(one, !!got.added);
       if (!after) { await complete(); return; }
       g().before = one; g().ask = after; g().at = after;
-      if (one === 'age' && minor()) { tooYoung(); return; }
       const studied = one === 'education' ? hear.saidDegree(cv().education ?? '', true) : null;
       if (studied !== null) g().degree = studied;
       lines = got.left;
@@ -619,6 +622,10 @@ export function createGuided(c: GuidedContext) {
     // Before the money: the job they chose turns them away. Another one, and the questions go on from here.
     if (await turnedAway()) return;
     ask([lead, question()].filter(Boolean).join('\n'));
+  }
+  /** «17», then where they live and what they studied under it: the other answers are taken first, for the day they say another age. */
+  async function stopMinor(text: string): Promise<void> {
+    if (g().step === 'questions' && g().ask === 'age' && text.includes('\n') && !aside(text)) await answer(text); else tooYoung(text);
   }
   /** What they typed while the next question was still on its way belongs to the one before it. */
   function addToLast(text: string): boolean {
@@ -1092,7 +1099,7 @@ export function createGuided(c: GuidedContext) {
   /** They choose from the list after «إيه اللي مش مناسب؟». */
   const backToJobs = (): void => { if (g().jobs?.length) { c.go('job_search'); next('jobs'); } };
 
-  return { hello, under, backToJobs, minor, stopMinor: tooYoung, adsAnswer, remember, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
+  return { hello, under, backToJobs, minor, stopMinor, adsAnswer, remember, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
 }
 export type Guided = ReturnType<typeof createGuided>;
 
