@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
+import { finallyReleased } from '../sanad/alloc/decisions';
 import { allocationIdFor, scopedKey, appliedKey } from '../sanad/alloc/keys';
 import type { Allocation } from '../sanad/alloc/types';
 import { runDigests, type DigestDeps } from '../sanad/daily/digest';
@@ -53,14 +54,14 @@ async function fixture(db: Firestore) {
     const state = { ...base, stage: 'active' as const, consent: { version: 'test', atMs: nowMs - 1000, inboundId: 'consent', reply: '1' },
       paid: { activationId: 'synthetic-active', by: 'staff', atMs: nowMs - 1000 },
       applyConsent: { version: 'test', atMs: nowMs - 1000, inboundId: 'apply', reply: '1', decision: 'granted' as const } };
-    const gatewayId = `synthetic-gateway-${serial}`;
+    const gatewayId = chatKey; // as in production: the chat is its own key
     await ensureConversation(db, { convId, transport, numberHash: numberHashFor(numberKey, env), nowMs: nowMs - 1000,
       sim: { staffUid: 'synthetic-staff', label: chatKey },
       ...(transport === 'gateway' ? { gateway: { conversationId: gatewayId, session } } : {}) });
     const ref = db.doc(`sanad_conversations/${convId}`);
     await ref.update({ state });
     if (transport === 'gateway') {
-      await db.doc(`gateway_conversations/${gatewayId}`).set({ clientPhone: '+201001234567', sanad: {
+      await db.doc(`gateway_conversations/${gatewayId}`).set({ clientPhone: '+201001234567', channel: 'gateway', channelNumberId: session, sanad: {
         owner: 'sanad', seq: 1, reason: 'moderator_transfer', decidedBy: 'staff', sinceMs: nowMs - 1000, protected: true,
       } });
       await db.doc(`gateway_sessions/${session}`).set({ status: 'WORKING' });
@@ -476,6 +477,63 @@ async function main() {
     await f.db.doc('sanad_config/daily').update({ enabled: false });
     assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: disabled.gatewayId })).cancelled, 1);
     assert.equal((await disabled.digest()).reason, 'daily_disabled');
+  });
+  await scenario('a colleague who writes to a subscriber holds the chat, not the list (#180)', async f => {
+    const live = { ...env, NODE_ENV: 'production', SANAD_DRY_RUN: 'false' };
+    f.deps.env = live; f.deps.runtime = { ...runtime, dryRun: false };
+    await f.db.doc('sanad_config/runtime').set({ dryRun: false });
+    type Customer = Awaited<ReturnType<typeof f.customer>>;
+    const gateway = (c: Customer) => f.db.doc(`gateway_conversations/${c.gatewayId}`);
+    const staffWrote = (c: Customer, more = {}) => gateway(c).update({ 'sanad.owner': 'human', 'sanad.reason': 'human_reply', 'sanad.decidedBy': 'phone',
+      'sanad.handoffOrigin': 'staff', 'sanad.sinceMs': nowMs - 30 * 60_000, 'sanad.lastStaffMessageAtMs': nowMs - 30 * 60_000, 'sanad.seq': 8, ...more });
+    const outbox = async (c: Customer) => (await f.db.collection('sanad_outbox').where('gatewayConversationId', '==', c.gatewayId).get()).docs.map(d => d.data());
+    // Dec 28: a question from the staff at 09:05, the list due at 09:30. The old payment hand-off beside it ended when they subscribed.
+    const c = await f.customer('gateway', 'live'); await c.item('kit');
+    await staffWrote(c, { 'sanad.handoff': { reason: 'payment', priority: 'high', atMs: nowMs - 86_400_000, status: 'routed', claim: true },
+      escalated: true, escalationReason: 'sanad:human_request' });
+    await f.run();
+    assert.equal((await c.digest()).status, 'built'); assert((await c.digest()).turnCommittedAtMs);
+    let g = (await gateway(c).get()).data()!;
+    assert.deepEqual([g.sanad.owner, g.sanad.decidedBy, g.sanad.seq, g.escalated], ['sanad', 'sanad-daily-list', 9, true]);
+    const sent = await outbox(c); assert.equal(sent.length, 1, 'the list, and nothing about the return'); assert.equal(sent[0].digestId, c.digestRef.id); assert.equal(sent[0].ownerSeq, 9);
+    // The customer wrote meanwhile, so the funnel knows about the colleague too.
+    const synced = await f.customer('gateway', 'live'); await synced.item('kit'); await staffWrote(synced);
+    await synced.ref.update({ 'state.owner': 'human', 'state.handoff': { reason: 'moderator', atMs: nowMs - 1000, inboundId: null, resumeStage: 'active' } });
+    await f.run(); assert.equal((await synced.digest()).status, 'built'); assert.equal((await outbox(synced)).length, 1);
+    assert.deepEqual([(await synced.ref.get()).data()!.state.owner, (await synced.ref.get()).data()!.state.handoff], ['sanad', null]);
+    // Written while the list was being prepared.
+    const racing = await f.customer('gateway', 'live'); await racing.item('kit'); const prepare = f.deps.prepare!;
+    f.deps.prepare = async (...args) => { const done = await prepare(...args); await staffWrote(racing); return done; };
+    await f.run(); f.deps.prepare = prepare; assert.equal((await outbox(racing)).length, 1); assert.equal((await gateway(racing).get()).data()!.sanad.owner, 'sanad');
+    // Written after the list was queued: it still leaves, and the chat stays with the colleague.
+    await f.db.doc(`sanad_gateway_sessions/${session}`).set({ mode: 'live' });
+    await staffWrote(racing, { 'sanad.seq': 12 }); let left = 0;
+    const dispatch: DispatchDeps = { db: f.db, env, now: () => nowMs + 60_000, sleep: async () => {}, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
+      send: async (_session, _address, _text, beforeSend) => { assert(await beforeSend()); left++; return `synthetic-held-${left}`; } };
+    assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: racing.gatewayId })).sent, 1); assert.equal(left, 1);
+    assert.equal((await gateway(racing).get()).data()!.sanad.owner, 'human');
+    // A STOP in that same minute does cancel it.
+    await gateway(synced).update({ 'sanad.stopInboundAtMs': nowMs + 1000 });
+    assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: synced.gatewayId })).cancelled, 1); assert.equal(left, 1);
+    // Money stays with the person, the owner hears about it once, and the jobs are not lost to the customer.
+    assert.equal(f.alerts.length, 0);
+    const money = await f.customer('gateway', 'live'), job = await money.item('kit');
+    await staffWrote(money, { 'sanad.reason': 'handoff', 'sanad.detail': 'payment', 'sanad.handoff': { reason: 'payment', priority: 'high', atMs: nowMs - 1000, status: 'routed' } });
+    await f.run(); await f.run();
+    assert.deepEqual([(await money.digest()).status, (await money.digest()).reason], ['skipped', 'gateway_control']); assert.equal((await outbox(money)).length, 0);
+    assert.equal(f.alerts.length, 1); assert.match(f.alerts[0].text, /رجّع لسند/u); assert.equal((await gateway(money).get()).data()!.sanad.owner, 'human');
+    const released = (await f.db.doc(`sanad_allocations/${job.allocId}`).get()).data() as Allocation;
+    assert.deepEqual([released.state, released.releaseReason, finallyReleased(released)], ['released', 'digest_excluded', false]);
+    // A customer who stopped is not a colleague's hold: skipped without an alert, as before.
+    const stopped = await f.customer('gateway', 'live'); await stopped.item('kit'); await staffWrote(stopped, { 'sanad.stopInboundAtMs': nowMs - 1000 });
+    await f.run(); assert.equal((await stopped.digest()).status, 'skipped'); assert.equal(f.alerts.length, 1);
+    // The chat is busy with another turn: the next run sends it, nothing is skipped meanwhile.
+    const busy = await f.customer('gateway', 'live'); await busy.item('kit'); await staffWrote(busy);
+    await busy.ref.update({ lease: { owner: 'another-turn', untilMs: Date.now() + 9e9 } });
+    await f.run({ nowMs: cairoAt(ymd, '09:40') }); assert.deepEqual([(await busy.digest()).status, (await busy.digest()).turnCommittedAtMs, (await outbox(busy)).length], ['built', undefined, 0]);
+    g = (await gateway(busy).get()).data()!; assert.equal(g.sanad.owner, 'human', 'given back when the turn could not run');
+    await busy.ref.update({ lease: null }); await f.run({ nowMs: cairoAt(ymd, '09:45') }); assert.equal((await outbox(busy)).length, 1);
   });
   await scenario('early delivery ack joins the digest at the fake dispatch commit', async f => {
     const c = await f.customer('gateway', 'live'); await c.item(); await f.run();

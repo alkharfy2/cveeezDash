@@ -23,7 +23,7 @@ export function stalledCustomerRef(convId: string, gatewayConversationId?: strin
 /** Caller applies daily/runtime/day/transport gates using its existing reads. No customer content is stored. */
 export async function alertDailyStalled(deps: OpsAlertDeps, input:
   { ymd: string; atMs: number; test: boolean } & (
-    { convId: string; reason: SystemSkip | 'preparation_failed' | 'digest_missing'; customerRef?: string } |
+    { convId: string; reason: SystemSkip | 'preparation_failed' | 'digest_missing' | 'held_by_team'; customerRef?: string } |
     { convId?: never; reason: 'allocation_pending' }
   )): Promise<void> {
   const kind = input.convId ? 'daily_stalled' : 'daily_alloc_pending';

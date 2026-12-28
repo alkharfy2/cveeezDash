@@ -60,7 +60,9 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if (wroteAtMs === null || wroteAtMs > list.listedAtMs) return 'skipped:wrote';
   if ((s.lastStaffMessageAtMs ?? 0) > list.listedAtMs) return 'skipped:staff';
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
-  if (!conv || conv.gateway?.conversationId !== item.id || conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists) return 'skipped:subscribed';
+  if (!conv || conv.gateway?.conversationId !== item.id) return 'skipped:chat';
+  // Nothing is sold to a subscriber; their chat can still come back to Sanad (#180).
+  if (!item.back && (conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists)) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
   // «1» and «2» in the general reminder are the plans; in the guided chat they are the jobs on their screen.
   if (conv.state.guided && !item.back && !item.answer && item.text === undefined) return 'skipped:guided';

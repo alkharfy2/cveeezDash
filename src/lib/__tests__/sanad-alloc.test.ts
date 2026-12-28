@@ -69,6 +69,10 @@ assert.equal(rel('declined'), true); assert.equal(rel('vacancy_changed'), true);
 assert.equal(rel('ack_timeout'), false); assert.equal(rel('kit_undelivered'), false);
 assert.equal(rel('kit_undelivered', 'kit', 1), true); assert.equal(rel('kit_undelivered', 'email', 1), false);
 assert.equal(rel('declined', 'kit', 0, 'reserved'), false);
+// #180: a list that never left because a colleague had the chat does not cost the customer its jobs.
+const excluded = (digestExclusionReason: string) => finallyReleased({ state: 'released', releaseReason: 'digest_excluded', channel: 'kit', digestExclusionReason });
+for (const reason of ['handoff', 'gateway_control', 'owner_changed']) assert.equal(excluded(reason), false, reason);
+for (const reason of ['no_ready_items', 'blocked:pdf_gate', 'stopped']) assert.equal(excluded(reason), true, reason);
 const now = cairoAt('2026-11-23', '10:00');
 assert.equal(inReapplyWindow(now - 59 * DAY_MS, now, 60), true);
 assert.equal(inReapplyWindow(now - 60 * DAY_MS, now, 60), false);

@@ -6,7 +6,7 @@ import { ensureConversation } from '../funnel/store';
 import { actionEligibility, timestampMs, waitingSince, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
-import { isStaffRequest, systemReturnDue } from './ownership';
+import { isStaffRequest, listHold, systemReturnDue } from './ownership';
 import { queueUnansweredMessages } from './unanswered';
 import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
@@ -23,6 +23,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
   conversationId: string; action: ModeratorAction; uid: string; role: string; atMs: number; automatic?: boolean; expectedSeq?: number;
   /** Taken back without a word: the caller writes to the customer itself. */
   quiet?: boolean;
+  /** #180: the daily list goes out now. The request that brought a colleague in stays on the staff's list. */
+  listDue?: boolean;
 }) {
   const { db } = deps, env = deps.env ?? process.env;
   const ref = db.collection('gateway_conversations').doc(input.conversationId);
@@ -32,7 +34,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     if (!snap.exists) throw new GatewayActionError('conversation_not_found', 404);
     const g = snap.data()!;
     if (input.automatic && (input.action !== 'return' || runtime.killed || runtime.dryRun
-      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs, uncappedReplies(g.channelNumberId), waitingSince(g)))) throw new GatewayActionError('automatic_return_fenced');
+      || g.sanad?.seq !== input.expectedSeq || !(input.listDue ? listHold(g.sanad) === 'return'
+        : systemReturnDue(g.sanad, input.atMs, uncappedReplies(g.channelNumberId), waitingSince(g))))) throw new GatewayActionError('automatic_return_fenced');
     deps.authorize?.(g);
     const session = String(g.channelNumberId ?? '');
     const allowed = parseGatewaySessions(env).has(session);
@@ -46,9 +49,9 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     const sanad = { ...g.sanad, owner: 'sanad', reason: input.action === 'return' ? 'returned' : 'moderator_transfer',
       decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true,
       ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null,
-      ...(input.automatic && g.sanad?.reason === 'handoff' ? { autoReturnedAtMs: input.atMs } : {}) };
+      ...(input.automatic && !input.listDue && g.sanad?.reason === 'handoff' ? { autoReturnedAtMs: input.atMs } : {}) };
     // Nobody took the request: Sanad goes on with the search, and the request stays on the staff's list.
-    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:') && !(input.automatic && isStaffRequest(g.sanad));
+    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:') && !(input.automatic && (input.listDue || isStaffRequest(g.sanad)));
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };
   });

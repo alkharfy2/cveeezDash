@@ -138,6 +138,15 @@ async function main() {
     assert.deepEqual(await reserve(freshCustomer, await vacancy()), { status: 'refused', reason: 'funnel_inactive' });
     console.log('✓ fresh consent lifts allocation erasure barrier and a second erasure blocks again');
 
+    // #180: a colleague holds the chat, so the job is kept for the list but nothing is approved until the chat is back.
+    const heldCustomer = await customer(), heldRef = db.doc(`sanad_conversations/${heldCustomer}`);
+    await heldRef.update({ 'state.owner': 'human', 'state.handoff': { reason: 'moderator', atMs: now, inboundId: null, resumeStage: 'active' } });
+    const heldAlloc = reserved(await reserve(heldCustomer, await vacancy()));
+    assert.deepEqual(await markApproved(db, await application(heldAlloc),
+      { mode: 'customer', by: prefix, atMs: now, convId: heldCustomer }), { status: 'refused', reason: 'funnel_paused' });
+    await heldRef.update({ 'state.stage': 'paywall' });
+    assert.deepEqual(await reserve(heldCustomer, await vacancy()), { status: 'refused', reason: 'funnel_inactive' });
+    console.log('✓ a chat a colleague holds still gets its jobs reserved, never approved');
     const full = await vacancy();
     for (let i = 0; i < 3; i++) reserved(await reserve(await customer(), full));
     assert.deepEqual(await reserve(await customer(), full), { status: 'refused', reason: 'vacancy_full' });
