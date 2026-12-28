@@ -27,7 +27,8 @@ import { runGmailHealth, type GmailHealthDeps } from '../gmail/health';
 import { claimableReconnect, prepareReconnect, writeReconnectClaim } from '../gmail/reconnect';
 import { customerGmailConnected, readGmailToken } from '../gmail/oauth';
 import { runReconnectDigests } from './gmail-notices';
-import { runSystemHandoffReturns } from '../gateway/auto-return';
+import { returnForList, runSystemHandoffReturns } from '../gateway/auto-return';
+import { listHold } from '../gateway/ownership';
 import { releaseDigestExclusions } from './exclusions';
 
 export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'>, Pick<GmailHealthDeps, 'gmailConfig'> {
@@ -268,6 +269,13 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
       if (!digest || !withinBudget()) continue;
       const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
       if (!conv || (simOnly && conv.transport !== 'sim')) continue;
+      // As late as possible: a colleague may have written while the list was being prepared (#180).
+      let held = false;
+      if (conv.gateway && digest.items.length) {
+        const back = await returnForList({ db, blobStore: deps.blobStore, env: deps.env }, { convId, gatewayConversationId: conv.gateway.conversationId, nowMs: now() });
+        if (back === 'busy' && now() < cairoAt(ymd, config.digestAtLocal) + 60 * 60_000) { pending = true; continue; }
+        held = back !== 'ready';
+      }
       let result: Awaited<ReturnType<typeof runFunnelTurn>>;
       try {
         result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
@@ -287,8 +295,12 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         await releaseDigestExclusions(db, ref.id, now(), config.testScope);
         if (committed?.status === 'skipped') {
           counts.skipped++;
-          if (canAlert && conv.transport !== 'sim' && isSystemDigestSkip(committed.reason)) {
-            await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: committed.reason, test: testAllocations,
+          // Also when the colleague wrote in the second between taking the chat back and saving the list.
+          const team = held || ['handoff', 'gateway_control'].includes(committed.reason ?? '') && !!conv.gateway
+            && listHold((await db.doc(`gateway_conversations/${conv.gateway.conversationId}`).get()).data()?.sanad) !== 'none';
+          const why = isSystemDigestSkip(committed.reason) ? committed.reason : team ? 'held_by_team' as const : null;
+          if (canAlert && conv.transport !== 'sim' && why) {
+            await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: why, test: testAllocations,
               customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });
           }
           // DECISIONS #85: the customer hears about a translation stall once, not silence.

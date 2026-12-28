@@ -131,6 +131,20 @@ async function main() {
     assert.deepEqual(alerts.map(a => [a.reason, a.stays]), [['human_request', true]]); const g8 = (await gateway(8).get()).data()!; assert.deepEqual([g8.sanad.owner, g8.escalated], ['sanad', true]);
     await inbound(8, 'طب تمام'); await run(8); assert.ok((await queued(8)).length, 'they are still answered');
 
+    // (4a) #180: a subscriber whose chat a colleague holds comes back in silence too; a message that sells still never reaches them.
+    clock = TEN - 6 * HOUR; await customer(20, { 'state.stage': 'active', 'state.paid': { activationId: 'a', by: 'staff', atMs: clock, endsAtMs: TEN + 90 * HOUR } });
+    await db.doc(`sanad_subscriptions/${conversation(20).id}`).set({ status: 'active', endsAtMs: TEN + 90 * HOUR });
+    await inbound(20, 'اسمي مكتوب غلط'); await run(20); await settle(20);
+    await gateway(20).update({ 'sanad.owner': 'human', 'sanad.reason': 'human_reply', 'sanad.protected': true, 'sanad.sinceMs': clock, 'sanad.lastStaffMessageAtMs': clock, 'sanad.stage': 'active', 'sanad.seq': 8, lastMessageDirection: 'inbound' });
+    await list([{ id: id(20) }, { id: id(20), back: 'quiet' }], { listedAtMs: TEN - HOUR });
+    assert.deepEqual([await pass(TEN), await pass(TEN + 2 * MIN)], ['skipped:subscribed', 'back:quiet']);
+    { const { answerWaitingCustomers } = await import('../sanad/gateway/unanswered'); await answerWaitingCustomers(deps, { nowMs: TEN + 4 * MIN, sessions }); }
+    assert.deepEqual([(await gateway(20).get()).data()!.sanad.owner, (await state(20)).owner, (await state(20)).stage, (await queued(20)).length], ['sanad', 'sanad', 'active', 0]);
+    // A crisis or a transfer in their chat is a colleague's to finish, on the owner's list too.
+    await gateway(20).update({ 'sanad.owner': 'human', 'sanad.reason': 'handoff', 'sanad.detail': 'payment' }); await list([{ id: id(20), back: 'quiet' }], { listedAtMs: TEN - HOUR });
+    assert.equal(await pass(TEN), 'skipped:held'); assert.equal((await gateway(20).get()).data()!.sanad.owner, 'human');
+    await db.doc(`sanad_subscriptions/${conversation(20).id}`).delete();
+
     // (4b) #148: chats the staff hold go back to Sanad. `answer` reads what waits; `quiet` sends nothing, also from the waiting-customers pass; an erased chat starts fresh in silence.
     clock = TEN - 5 * HOUR; const { answerWaitingCustomers } = await import('../sanad/gateway/unanswered'); const held = [21, 22, 23, 24, 25];
     for (const n of held) {

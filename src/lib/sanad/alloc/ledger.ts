@@ -32,8 +32,9 @@ const refused = (reason: string): Refusal => ({ status: 'refused', reason });
 const allocRef = (db: Firestore, id: string) => db.doc(`${ALLOC_COL.allocations}/${id}`);
 const readAllocation = async (db: Firestore, tx: Transaction, id: string) => (await tx.get(allocRef(db, id))).data() as Allocation | undefined;
 const paying = (sub: Subscription | undefined, nowMs: number) => sub?.status === 'active' && sub.endsAtMs != null && sub.endsAtMs > nowMs && sub.expiredAtMs == null;
-const funnelAllows = (state: FunnelState | undefined) => state?.owner === 'sanad' && state.stage === 'active'
-  && state.stoppedAtMs == null && !erasureActive(state);
+/** #180: jobs are still reserved for a subscriber whose chat a colleague holds; whatever is applied for or sent waits (`funnelAllows`). */
+export const listAllows = (state: FunnelState | undefined): state is FunnelState => state?.stage === 'active' && state.stoppedAtMs == null && !erasureActive(state);
+const funnelAllows = (state: FunnelState | undefined) => state?.owner === 'sanad' && listAllows(state);
 
 /** Five links are permitted; a sixth, a cycle or a missing endpoint is ambiguous. */
 type EmployerReader = { get(ref: DocumentReference): Promise<DocumentSnapshot> };
@@ -217,7 +218,7 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (prior && finallyReleased(prior)) return refused('final_release');
     const conversation = (await tx.get(db.doc(`sanad_conversations/${input.convId}`))).data();
     const state = conversation?.state as FunnelState | undefined;
-    if (!funnelAllows(state)) return refused('funnel_inactive');
+    if (!listAllows(state)) return refused('funnel_inactive');
     if (input.channel === 'email' && state!.applyConsent?.decision !== 'granted') return refused('no_apply_consent');
     const grant = input.channel === 'email' ? (await tx.get(db.doc(`${OAUTH.tokens}/${input.convId}`))).data() : undefined;
     if (input.channel === 'email' && !customerGmailConnected(conversation, grant)) return refused('gmail_disconnected');

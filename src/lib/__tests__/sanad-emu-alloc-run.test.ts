@@ -85,6 +85,12 @@ async function main() {
       assert.equal(snapshot.profiles.length, 0, 'D6-approved-master-required');
     }
   });
+  await scenario('#180: a subscriber whose chat a colleague holds is planned like anybody else', async db => {
+    const convId = await customer(db); await vacancy(db);
+    const planned = async () => (await loadAllocationSnapshot(db, { nowMs, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: DEFAULT_MATCH_POLICY })).profiles.length;
+    await db.doc(`sanad_conversations/${convId}`).update({ 'state.owner': 'human' }); assert.equal(await planned(), 1);
+    await db.doc(`sanad_conversations/${convId}`).update({ 'state.stoppedAtMs': nowMs }); assert.equal(await planned(), 0);
+  });
   await scenario('preview is read-only even while disabled; run refuses disabled config', async db => {
     await customer(db); await vacancy(db);
     const before = await allocationCounts(db);

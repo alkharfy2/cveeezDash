@@ -7,7 +7,7 @@ import { searchStep } from '../funnel/guided-copy';
 import { AI_NOTICE, isRoutingQuestion, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
-import { gatewayErasureActive } from './ownership';
+import { gatewayErasureActive, listHold } from './ownership';
 import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { sanadReplyLimit } from '@/lib/gateway/sanad-reply-limit';
@@ -339,7 +339,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const stopAt = typeof stop === 'number' && Number.isFinite(stop) ? stop : null;
             const erasedAt = typeof erasure === 'number' && Number.isFinite(erasure) ? erasure : null;
             const triggerAtMs = entry.triggerAtMs ?? entry.createdAtMs;
-            let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
+            // #180: a colleague who writes in the minute between the list and its sending does not cancel it.
+            const listGoesOn = !!entry.digestId && listHold(sanad) === 'return';
+            let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq && !listGoesOn ? 'owner_changed' : null;
             // Recheck even in the final transport guard. A deferred first response
             // is obsolete once a staff reply or another inbound has arrived.
             if (!reason && entry.capRecovery && (entry.kind !== 'reply' || entry.control || entry.document
@@ -464,7 +466,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               else if (digest?.offers?.includes('autopilot') && (!autopilotSupplyAvailable(currentConversation ?? undefined) || !daily.autopilotEnabled)) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
               else if (entry.digestId && deps.now() >= cairoAt(digest.ymd, (await readAllocConfig(db, tx)).ackDeadlineLocal)) reason = 'stale_digest';
-              else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
+              else if (!state || state.owner !== 'sanad' && !(listGoesOn && state.handoff?.reason === 'moderator') || state.stage !== 'active' || state.stoppedAtMs != null
                 || erasureActive(state) || state.expiredAtMs != null) reason = 'funnel_paused';
             }
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);

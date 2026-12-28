@@ -11,7 +11,7 @@ import { timestampMs } from './action-rules';
 import { SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
 import { gatewayInboundId } from './ids';
-import type { GatewaySanadField } from './ownership';
+import { listHold, type GatewaySanadField } from './ownership';
 
 export const OFFER_REMINDERS_DOC = 'sanad_digest_runs/offer_reminders';
 /** One list, approved by the owner customer by customer. It empties itself, so nobody is ever written to twice. */
@@ -60,13 +60,16 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if (wroteAtMs === null || wroteAtMs > list.listedAtMs) return 'skipped:wrote';
   if ((s.lastStaffMessageAtMs ?? 0) > list.listedAtMs) return 'skipped:staff';
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
-  if (!conv || conv.gateway?.conversationId !== item.id || conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists) return 'skipped:subscribed';
+  if (!conv || conv.gateway?.conversationId !== item.id) return 'skipped:chat';
+  // Nothing is sold to a subscriber; their chat can still come back to Sanad (#180).
+  if (!item.back && (conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists)) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
   // «1» and «2» in the general reminder are the plans; in the guided chat they are the jobs on their screen.
   if (conv.state.guided && !item.back && !item.answer && item.text === undefined) return 'skipped:guided';
   if (item.back) {
     if (s.owner !== 'human') return 'skipped:owner';
     if (g.optedOut || s.stopped || conv.state.payment?.screenshotAsked) return 'skipped:opted_out_or_paid';
+    if (conv.state.paid && listHold(s) !== 'return') return 'skipped:held';
     const quiet = item.back === 'quiet';
     // Marked as read first: the waiting-customers pass would answer a fresh «لا شكرا» two minutes later.
     if (quiet) await db.collection('gateway_conversations').doc(item.id).update({ 'sanad.waitingHandledAtMs': wroteAtMs });

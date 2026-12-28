@@ -1,7 +1,10 @@
 import type { Allocation, AllocHistory, BackstopEntry, EmployerLedger, ReleaseReason } from './types';
 export const DAY_MS = 86_400_000;
+/** The list never left because a colleague had the chat (#180): the customer has not seen these jobs, so they can still get them. */
+const UNSEEN_LIST = ['handoff', 'gateway_control', 'owner_changed', 'funnel_paused'];
 /** A release reserveAllocation will never re-offer to the same customer (DECISIONS #86: one kit re-offer). */
-export function finallyReleased(a: Pick<Allocation, 'state' | 'releaseReason' | 'channel' | 'kitReoffers'>): boolean {
+export function finallyReleased(a: Pick<Allocation, 'state' | 'releaseReason' | 'channel' | 'kitReoffers' | 'digestExclusionReason'>): boolean {
+  if (a.releaseReason === 'digest_excluded' && UNSEEN_LIST.includes(a.digestExclusionReason ?? '')) return false;
   return a.state === 'released' && (!isReofferable(a.releaseReason)
     || a.channel === 'kit' && a.releaseReason === 'kit_undelivered' && (a.kitReoffers ?? 0) >= 1);
 }

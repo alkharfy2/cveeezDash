@@ -1,4 +1,3 @@
-import { erasureActive } from '../funnel/erasure';
 import type { DocumentReference, DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import type { FunnelState } from '../funnel/types';
 import { toMatchProfile } from '../funnel/profile';
@@ -13,7 +12,7 @@ import { digestYmdFor, type AllocConfig } from './config';
 import type { AllocationJob, AllocationPlanInput, AllocationProfile, EmployerRole } from './batch';
 import { finallyReleased, inReapplyWindow, pruneEmployer } from './decisions';
 import { allocationIdFor, appliedKey, customerDayKey, scopedKey } from './keys';
-import { readEmployer } from './ledger';
+import { listAllows, readEmployer } from './ledger';
 import { ALLOC_COL, type Allocation, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
 import { jobVisible } from '../jobs/visibility';
@@ -87,7 +86,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     if (kills[i].data()?.killed === true) continue;
     const { convId, sub } = subscriptions[i], state = conversations[i].data()?.state as FunnelState | undefined;
     if (!state?.master?.hash || state.master.status !== 'approved' || !state.master.version) continue;
-    if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || erasureActive(state)) continue;
+    if (!listAllows(state)) continue;
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;
     if (state.guided?.routeSent && state.guided.chosen) hasAlready.set(convId, state.guided.chosen.vacancyId);

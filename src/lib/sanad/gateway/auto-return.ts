@@ -3,12 +3,34 @@ import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, readSanadRuntimeFresh } from '../config';
 import { readDailyConfig } from '../daily/config';
+import { conversationIdFor } from '../funnel/ids';
 import { readCustomerKill } from '../safety/kill';
 import { sanadLog } from '../redact';
-import { performGatewayAction, type GatewayActionDeps } from './actions';
-import { systemReturnDue, type GatewaySanadField } from './ownership';
+import { GatewayActionError, performGatewayAction, type GatewayActionDeps } from './actions';
+import { listHold, systemReturnDue, type GatewaySanadField } from './ownership';
+import { gatewayIdentity } from './identity';
 import { waitingSince } from './action-rules';
 import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
+
+/** #180: on Dec 28 a colleague's question at 09:05 cancelled the first list of the only paying customer. The chat now comes back to Sanad, without a word of
+ * its own, right before the list goes out. `busy`: something else is at work in the chat, try again. `held`: money or a crisis, a person finishes first. */
+export async function returnForList(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authorize'>, input: {
+  convId: string; gatewayConversationId: string; nowMs: number;
+}): Promise<'ready' | 'busy' | 'held'> {
+  const { db } = deps, id = input.gatewayConversationId;
+  const g = (await db.collection('gateway_conversations').doc(id).get()).data(), s = g?.sanad as GatewaySanadField | undefined;
+  const hold = g && !g.optedOut ? listHold(s) : 'none';
+  if (hold !== 'return') return hold === 'hold' ? 'held' : 'ready';
+  if (conversationIdFor('gateway', gatewayIdentity(id, g!).chatKey, deps.env ?? process.env) !== input.convId) return 'held';
+  try {
+    await performGatewayAction({ ...deps, runtimeFresh: () => readSanadRuntimeFresh(deps.env, db) }, { conversationId: id, action: 'return',
+      uid: 'sanad-daily-list', role: 'system', atMs: input.nowMs, automatic: true, quiet: true, listDue: true, expectedSeq: s!.seq });
+    return 'ready';
+  } catch (error) {
+    sanadLog.warn('gateway:list-return', 'return_deferred', { convId: input.convId, reason: error instanceof GatewayActionError ? error.message : 'error' });
+    return 'busy';
+  }
+}
 
 /** Existing daily tick, including before digest time. Bounded rotating scan; a global lease
  * prevents overlapping ticks from reading the same page. No per-customer monitoring rows. */
