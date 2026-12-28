@@ -347,6 +347,8 @@ export interface FunnelState {
   /** Said before the card in their own words («عايزة شغل», «أنا راجل»), never read from the name. Searches leave out posts for the other one; it is never a CV fact,
    * and what the confirmed card says wins. */
   heardGender?: PostGender | null;
+  /** Their age in their own words, in the classic chat. Under 18 nothing is sold (#185). */
+  toldAge?: number | null;
   /** Work they turned down («مش عايز مبيعات», «عربي بس»). */
   avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
@@ -522,7 +524,7 @@ export const FUNNEL_EVENT_NAMES = [
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
-  'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_name_asked_again', 'subscriber_told', 'interview_done', 'master_thin',
+  'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_name_asked_again', 'subscriber_told', 'too_young', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
   'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered', 'sharing_refused',

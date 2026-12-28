@@ -42,6 +42,8 @@ export interface GuidedContext {
   reply(text: string): void;
   /** Say nothing: the answer to this message is already on its way. */
   silent(): void;
+  /** The one line somebody under 18 gets (#185). */
+  tooYoung(): void;
   /** The question of the stage they are at, whoever owns it. */
   stagePrompt(): string;
   /** A LinkedIn order at the offer reaches the owner and Sanad keeps the chat (true). A CV order reaches him too, and is part of the offer (false). */
@@ -243,6 +245,16 @@ export function createGuided(c: GuidedContext) {
     if (degree != null) state.degree = degree;
   }
   const who = (): { age?: number; degree?: Degree } => { const { age, degree, cv: data } = g(); return { age: data?.age ?? age, degree }; };
+  const keepNote = (text: string): void => { cv().notes = [...cv().notes ?? [], text.slice(0, 2000)].slice(-12); };
+  const minor = (): boolean => !c.entitled() && (who().age ?? 18) < 18;
+  /** Under 18 nothing is sold and no list is shown: how to apply comes with the subscription (#185). Another age they say opens the search again. */
+  function tooYoung(): void {
+    const state = g(), said = c.message?.text.trim();
+    // Their answers stay, for the day they say another age.
+    if (state.step === 'together' && said) keepNote(said);
+    const listed = new Set([...state.jobs ?? [], ...state.chosen ? [state.chosen] : []].map(job => job.vacancyId)); state.seen = (state.seen ?? []).filter(id => !listed.has(id));
+    delete state.jobs; delete state.chosen; state.nudge = null; next('none'); c.tooYoung();
+  }
   /** An ad that turns this person away. Whoever paid keeps the job they paid to reach. */
   const misfit = (jobs: readonly GuidedJob[]): boolean => !c.entitled() && jobs.some(({ ad }) => !personFits(ad, who()));
 
@@ -340,6 +352,7 @@ export function createGuided(c: GuidedContext) {
       ? [{ ...found, titleAr, employerAr, placeAr: at, ...(onlyFor ? { onlyFor } : {}) }] : []) };
   }
   async function runSearch(lead = ''): Promise<void> {
+    if (minor()) { tooYoung(); return; }
     if (!c.searchQuery(search())) { await advance(lead); return; }
     const result = await find();
     c.go('job_search');
@@ -373,11 +386,13 @@ export function createGuided(c: GuidedContext) {
   /** Nobody pays for a job whose own ad turns them away. Not for somebody who has the account on their screen or paid already. */
   async function turnedAway(): Promise<boolean> {
     const { chosen, step } = g();
+    if (minor() && step !== 'pay') { tooYoung(); return true; }
     if (!chosen || step === 'pay' || !misfit([chosen])) return false;
     await refit(); return true;
   }
   async function choose(job: GuidedJob): Promise<void> {
     const st = s(), state = g();
+    if (minor()) { tooYoung(); return; }
     if (misfit([job])) { await refit(); return; }
     c.forgetTerms(); state.chosen = job;
     // The offer below names the week: a month picked for the job before it would ask for another sum.
@@ -596,6 +611,7 @@ export function createGuided(c: GuidedContext) {
       const after = following(one, !!got.added);
       if (!after) { await complete(); return; }
       g().before = one; g().ask = after; g().at = after;
+      if (one === 'age' && minor()) { tooYoung(); return; }
       const studied = one === 'education' ? hear.saidDegree(cv().education ?? '', true) : null;
       if (studied !== null) g().degree = studied;
       lines = got.left;
@@ -741,7 +757,7 @@ export function createGuided(c: GuidedContext) {
     if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text) && !(state.step === 'method' && grammar.agreesButNotToSharing(text) === 'no')) return false;
     // «انا عندي 45 سنة ينفع؟» about a job for people up to 35: no «السن مش شرط», and no price for it.
     if (state.chosen && ['offer', 'plans', 'method', 'together'].includes(state.step) && s().stage !== 'refused' && misfit([state.chosen])) {
-      if (state.step === 'together') cv().notes = [...cv().notes ?? [], text.slice(0, 2000)].slice(-12); else apply(listen(text), text);
+      if (state.step === 'together') keepNote(text); else apply(listen(text), text);
       await refit(); return done();
     }
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
@@ -1076,7 +1092,7 @@ export function createGuided(c: GuidedContext) {
   /** They choose from the list after «إيه اللي مش مناسب؟». */
   const backToJobs = (): void => { if (g().jobs?.length) { c.go('job_search'); next('jobs'); } };
 
-  return { hello, under, backToJobs, adsAnswer, remember, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
+  return { hello, under, backToJobs, minor, stopMinor: tooYoung, adsAnswer, remember, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
 }
 export type Guided = ReturnType<typeof createGuided>;
 
