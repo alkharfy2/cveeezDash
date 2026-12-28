@@ -467,9 +467,31 @@ async function interviewCases() {
     experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
   r = await step(paid(), inbound('1'), core.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'));
-  r = await step(r.state, inbound('تخطي'), core.services);
-  assert.deepEqual(r.events.find(e => e.name === 'master_thin')?.meta?.missing, ['name']);
-  assert.equal(core.calls.filter(c => c === 'render').length, 1);
+  // #184: nobody skips the name. The question says so by not offering it, and comes back in the same words until a name is given.
+  const nameAsk = copy.interviewPrompt({ kind: 'name' }, ''); assert(!nameAsk.includes('تخطي')); assert(text(r)!.endsWith(nameAsk)); assert(!copy.INTERVIEW_INTRO.includes('تتخطاه'));
+  for (const no of ['تخطي', 'مش عايز', 'بلاش', 'ليه', 'لا', 'نفس الاسم', 'زي ما هو', 'كفاية كده', 'تخطي', '1', 'بدون اسم', 'سيبها فاضية', 'skip']) {
+    r = await step(r.state, inbound(no), core.services);
+    assert.equal(text(r), nameAsk, no); assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'), no);
+  }
+  // Their number, again and again, is no fault of ours: it never opens the way to a CV without a name.
+  for (let n = 0; n < 6; n++) { r = await step(r.state, inbound('01012345678'), core.services); assert(text(r)!.endsWith(nameAsk)); assert(!core.calls.includes('render')); }
+  r = await step(r.state, inbound('أنا Aya Mohamed'), core.services);
+  assert(!r.events.some(e => e.name === 'master_thin')); assert.equal(core.calls.filter(c => c === 'render').length, 1);
+  assert.equal(core.getDraft().clauses.find(c => c.id === core.getDraft().sections.name)?.text, 'Aya Mohamed');
+  // Whoever ends the questions early is asked for the name first, then gets the CV. With a name in it already nothing changes.
+  const early = interviewFake({ name: null });
+  r = await step(paid(), inbound('1'), early.services); assert.equal(r.state.master?.interview?.current?.kind, 'contact');
+  r = await step(r.state, inbound('كفاية كده'), early.services); assert.equal(text(r), nameAsk); assert(!early.calls.includes('render'));
+  r = await step(r.state, inbound('مش عايز أكمل'), early.services); assert.equal(text(r), nameAsk);
+  r = await step(r.state, inbound('Mona Ahmed'), early.services);
+  assert.equal(early.calls.filter(c => c === 'render').length, 1); assert.equal(r.state.master?.interview, undefined); assert(early.getDraft().sections.name);
+  const known = interviewFake(); r = await step(paid(), inbound('1'), known.services);
+  r = await step(r.state, inbound('كفاية كده'), known.services); assert.equal(known.calls.filter(c => c === 'render').length, 1);
+  // A fault of ours that lasts does not hold a paying customer for ever.
+  const broken = interviewFake({ name: null }); r = await step(paid(), inbound('1'), broken.services); r = await step(r.state, inbound('كفاية كده'), broken.services);
+  broken.failNext(4);
+  for (let n = 0; n < 3; n++) { r = await step(r.state, inbound('Mona Ahmed'), broken.services); assert.equal(text(r), `${copy.INTERVIEW_RETRY_NAME}\n\n${nameAsk}`); }
+  r = await step(r.state, inbound('Mona Ahmed'), broken.services); assert.equal(broken.calls.filter(c => c === 'render').length, 1);
 
   // #108: a single-language CV with jobs goes straight to polish when only the summary is missing.
   const ready = { headline: 'Accountant', contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: ['linkedin.com/in/synthetic-person'] },

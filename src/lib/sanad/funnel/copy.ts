@@ -831,6 +831,8 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
 }
 
 export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
+/** The same without the way out: the name is not skipped (#184). */
+export const INTERVIEW_RETRY_NAME = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد.';
 export const INTERVIEW_RETRY = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد، أو ابعت «تخطي».';
 /** Audit #23: an answer over the correction limit; no retry is spent. */
 export const INTERVIEW_TOO_LONG = 'الرسالة طويلة شوية 🙏 ابعتها على جزئين: الجزء الأول دلوقتي، وبعده الجزء التاني.';
@@ -838,7 +840,7 @@ export const INTERVIEW_SECOND_PART = 'تمام ✅ ابعت الجزء التا�
 export const INTERVIEW_GAVE_UP = 'معلش برضه ماعرفتش أضيفه 🙏 هكمّل من غيره، ولما يوصلك الـ CV تقدر تختار «عدّل» وتضيفه.';
 export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
 /** Sent once, before the first interview prompt (DECISIONS #91). */
-export const INTERVIEW_INTRO = 'قبل ما أعملك الـ CV، محتاج منك كام حاجة صغيرة عشان يطلع قوي ويقنع أصحاب الشغل 💪 سؤال سؤال، وأي سؤال تقدر تتخطاه.';
+export const INTERVIEW_INTRO = 'قبل ما أعملك الـ CV، محتاج منك كام حاجة صغيرة عشان يطلع قوي ويقنع أصحاب الشغل 💪 سؤال سؤال.';
 export function interviewPrompt(gap: import('../cv/gaps').MasterGap, role: string): string {
   const contact = gap.label === 'email' ? 'الإيميل' : gap.label === 'phone' ? 'رقم الموبايل' : 'الإيميل ورقم الموبايل';
   const questions: Record<import('../cv/gaps').GapKind, string> = {
@@ -856,7 +858,8 @@ export function interviewPrompt(gap: import('../cv/gaps').MasterGap, role: strin
     summary: 'اكتب في سطرين نبذة عنك: تخصصك، وخبرتك، وأهم حاجة بتعرف تعملها.', name: 'اسمك إيه زي ما تحب يظهر في الـ CV؟',
     linkedin: 'لو عندك حساب على LinkedIn ابعتلي اللينك بتاعه عشان يظهر في أول الـ CV، أصحاب الشغل بيدوروا عليه.',
   };
-  return questions[gap.kind] + ' ' + INTERVIEW_SKIP;
+  // Every question says how to skip it, except the name: no CV goes out without one (#184).
+  return gap.kind === 'name' ? questions.name : questions[gap.kind] + ' ' + INTERVIEW_SKIP;
 }
 /** DECISIONS #92: a drafted line enters the CV only after «1». The heading says what the lines are and where they go. */
 export function interviewSuggestion(lines: string[], gap?: import('../cv/gaps').MasterGap): string {
