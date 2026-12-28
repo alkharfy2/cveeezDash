@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
 import { composeKit, kitCaptionAr, kitMessageAr } from '../sanad/cv/kit';
-import { compositionLanguage, usableClause } from '../sanad/cv/email';
+import { composeEmail, compositionLanguage, usableClause } from '../sanad/cv/email';
+import { finishMaster } from '../sanad/cv/master';
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
@@ -97,6 +98,31 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
   assert(!message.includes('careers@example.com'));
 }
 assert(outputs > 0);
+test('a CV approved without a name gets its kit; a name in the wrong script still does not', () => {
+  let kits = 0, stopped = 0;
+  for (let j = 0; j < JOB_POST_FIXTURES.length; j++) for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) {
+    const brief = validationBrief(j), named = validationMaster(i), nameless = structuredClone(named);
+    const nameId = nameless.sections.name;
+    if (!nameId) continue;
+    const said = nameless.clauses.find(c => c.id === nameId)!.text;
+    nameless.sections.name = null;
+    nameless.clauses = nameless.clauses.filter(c => c.id !== nameId);
+    finishMaster(nameless);
+    const selection = tailorFromMaster(nameless, brief, { years: 5 });
+    const args = { master: nameless, brief, selection, years: 5, variantSeed: 'no-name' };
+    const { cover } = composeKit(args); kits++;
+    assert(!cover.text.includes(said)); assert(!cover.segments.some(s => s.kind === 'clause' && s.clauseId === nameId));
+    assert(!/undefined|null|\n{3}/.test(cover.text), cover.text);
+    assert(validateComposed({ composed: cover, master: nameless, selection, brief,
+      postText: `${brief.title}\n${brief.employerName ?? ''}\n${JOB_POST_FIXTURES[j].description}`, answers: {}, years: 5 }).ok);
+    // An email signs with a name, so it still waits for one.
+    assert.deepEqual(composeEmail({ ...args, answers: {} }), { blocked: 'no_name' });
+    if (!usableClause(named.clauses.find(c => c.id === nameId)!, compositionLanguage(brief))) {
+      assert.throws(() => composeKit({ ...args, master: named, selection: tailorFromMaster(named, brief, { years: 5 }) }), /Kit name unavailable/); stopped++;
+    }
+  }
+  assert(kits > 0 && stopped > 0);
+});
 const dirty = { segments: [{ kind: 'job' as const, field: 'employer' as const, text: 'Acme hr@example.com +20 111 222 3333' }], text: 'Acme hr@example.com +20 111 222 3333' };
 const message = kitMessageAr({ title: 'Role hr@example.com', kit: { cover: dirty, applyUrl: 'https://example.com/apply' } }, 2);
 assert(!message.includes('hr@example.com')); assert(!message.includes('111 222'));
