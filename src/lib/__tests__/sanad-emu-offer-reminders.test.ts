@@ -140,6 +140,9 @@ async function main() {
     assert.deepEqual([await pass(TEN), await pass(TEN + 2 * MIN)], ['skipped:subscribed', 'back:quiet']);
     { const { answerWaitingCustomers } = await import('../sanad/gateway/unanswered'); await answerWaitingCustomers(deps, { nowMs: TEN + 4 * MIN, sessions }); }
     assert.deepEqual([(await gateway(20).get()).data()!.sanad.owner, (await state(20)).owner, (await state(20)).stage, (await queued(20)).length], ['sanad', 'sanad', 'active', 0]);
+    // A crisis or a transfer in their chat is a colleague's to finish, on the owner's list too.
+    await gateway(20).update({ 'sanad.owner': 'human', 'sanad.reason': 'handoff', 'sanad.detail': 'payment' }); await list([{ id: id(20), back: 'quiet' }], { listedAtMs: TEN - HOUR });
+    assert.equal(await pass(TEN), 'skipped:held'); assert.equal((await gateway(20).get()).data()!.sanad.owner, 'human');
     await db.doc(`sanad_subscriptions/${conversation(20).id}`).delete();
 
     // (4b) #148: chats the staff hold go back to Sanad. `answer` reads what waits; `quiet` sends nothing, also from the waiting-customers pass; an erased chat starts fresh in silence.

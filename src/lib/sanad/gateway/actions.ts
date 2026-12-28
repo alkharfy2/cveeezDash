@@ -6,7 +6,7 @@ import { ensureConversation } from '../funnel/store';
 import { actionEligibility, timestampMs, waitingSince, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
-import { isStaffRequest, listHold, systemReturnDue } from './ownership';
+import { customerControls, isStaffRequest, listHold, systemReturnDue } from './ownership';
 import { queueUnansweredMessages } from './unanswered';
 import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
@@ -85,7 +85,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       const current = (await tx.get(ref)).data();
       if (current?.sanad?.seq !== written.seq) return;
       // Keep the privacy barrier even if a turn partially persisted before failing.
-      tx.update(ref, { sanad: { ...(written.g.sanad ?? {}), owner: written.g.sanad?.owner ?? 'human',
+      tx.update(ref, { sanad: { ...(written.g.sanad ?? {}), ...customerControls(current?.sanad), owner: written.g.sanad?.owner ?? 'human',
         reason: written.g.sanad?.reason ?? 'action_rollback', decidedBy: written.g.sanad?.decidedBy ?? input.uid,
         sinceMs: written.g.sanad?.sinceMs ?? input.atMs, protected: true,
         ...(!written.g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), seq: written.seq + 1 },

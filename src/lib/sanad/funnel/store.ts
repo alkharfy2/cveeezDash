@@ -13,7 +13,7 @@ import { OAUTH } from '../gmail/oauth';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { GatewayTurnContext } from '../gateway/turn';
-import { flipToHuman, type GatewaySanadField } from '../gateway/ownership';
+import { flipToHuman, listHold, type GatewaySanadField } from '../gateway/ownership';
 import { SANAD_GATEWAY_WORK_COLLECTION } from '../gateway/work';
 import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, InterviewQuestionId, OutboundReply, TransportId } from './types';
 import { digestSkipReason, digestSubjectAvailable, type BounceClarify } from '../daily/store';
@@ -249,9 +249,12 @@ export async function commitTurn(db: Firestore, input: {
     const digest = digestRef ? (await tx.get(digestRef)).data() as Digest | undefined : undefined;
     let digestReason: string | null = null;
     if (digestRef) {
-      const g = gatewayDoc?.data();
+      const g = gatewayDoc?.data(), skip = digestSkipReason(doc.state);
+      // Nothing to send before the translation: a colleague in the chat does not end the day's list (#180).
+      const waits = !!digest?.awaitingTranslation && !digest.items.length && !digest.gmailReconnect && !!g && !g.optedOut
+        && listHold(g.sanad) === 'return' && (skip === null || skip === 'handoff');
       digestReason = !digest || digest.status !== 'built' ? 'unavailable'
-        : !digestSubjectAvailable(digest, doc) ? 'erased' : digestSkipReason(doc.state)
+        : !digestSubjectAvailable(digest, doc) ? 'erased' : waits ? 'awaiting_translation' : skip
           ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
             || g.sanad?.stopInboundAtMs != null || gatewayErasureActive(g.sanad)) ? 'gateway_control' : null)
           ?? (!digest.items.length && !digest.gmailReconnect ? (digest.awaitingTranslation ? 'awaiting_translation' : 'no_ready_items') : null);

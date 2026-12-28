@@ -466,7 +466,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               else if (digest?.offers?.includes('autopilot') && (!autopilotSupplyAvailable(currentConversation ?? undefined) || !daily.autopilotEnabled)) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
               else if (entry.digestId && deps.now() >= cairoAt(digest.ymd, (await readAllocConfig(db, tx)).ackDeadlineLocal)) reason = 'stale_digest';
-              else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
+              else if (!state || state.owner !== 'sanad' && !(listGoesOn && state.handoff?.reason === 'moderator') || state.stage !== 'active' || state.stoppedAtMs != null
                 || erasureActive(state) || state.expiredAtMs != null) reason = 'funnel_paused';
             }
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);

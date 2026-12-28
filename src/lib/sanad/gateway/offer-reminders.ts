@@ -11,7 +11,7 @@ import { timestampMs } from './action-rules';
 import { SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
 import { gatewayInboundId } from './ids';
-import type { GatewaySanadField } from './ownership';
+import { listHold, type GatewaySanadField } from './ownership';
 
 export const OFFER_REMINDERS_DOC = 'sanad_digest_runs/offer_reminders';
 /** One list, approved by the owner customer by customer. It empties itself, so nobody is ever written to twice. */
@@ -69,6 +69,7 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if (item.back) {
     if (s.owner !== 'human') return 'skipped:owner';
     if (g.optedOut || s.stopped || conv.state.payment?.screenshotAsked) return 'skipped:opted_out_or_paid';
+    if (conv.state.paid && listHold(s) !== 'return') return 'skipped:held';
     const quiet = item.back === 'quiet';
     // Marked as read first: the waiting-customers pass would answer a fresh «لا شكرا» two minutes later.
     if (quiet) await db.collection('gateway_conversations').doc(item.id).update({ 'sanad.waitingHandledAtMs': wroteAtMs });

@@ -117,10 +117,18 @@ const leftByCustomer = (s: GatewaySanadField): boolean => !!s.stopped || s.stopR
 const LIST_HOLDS = ['payment', 'paywall_media', 'distress'];
 /** #180: what a chat the staff hold means for the list its customer paid for. `return`: a colleague's message holds the chat, not the list, so Sanad
  * takes it back as the list goes out. `hold`: a person has to finish first. `none`: nobody holds it, or the customer left.
- * `human_reply` always follows Sanad's own time in the chat: an older hand-off still saved beside it is over. */
+ * `human_reply` always follows Sanad's own time in the chat: an older hand-off still saved beside it is over. Only a crisis Sanad was still reading when
+ * the colleague wrote is new: it is saved beside `human_reply` too, minutes from it. */
 export function listHold(s: GatewaySanadField | undefined): 'none' | 'return' | 'hold' {
   if (s?.owner !== 'human' || leftByCustomer(s)) return 'none';
-  return !s.protected || s.reason === 'handoff' && LIST_HOLDS.includes(s.detail ?? s.handoff?.reason ?? '') ? 'hold' : 'return';
+  const crisis = s.handoff?.reason === 'distress' && s.handoff.atMs >= s.sinceMs - 10 * 60_000;
+  return !s.protected || crisis || s.reason === 'handoff' && LIST_HOLDS.includes(s.detail ?? s.handoff?.reason ?? '') ? 'hold' : 'return';
+}
+/** What the customer asked for while a return was under way: giving the chat back to the staff must not lose it. */
+export function customerControls(s: GatewaySanadField | undefined): Partial<GatewaySanadField> {
+  const { stopped, stopRequestedAtMs, stopInboundAtMs, erasureRequestedAtMs, erasureInboundAtMs, erasureInputSeq } = s ?? {};
+  return Object.fromEntries(Object.entries({ stopped, stopRequestedAtMs, stopInboundAtMs, erasureRequestedAtMs, erasureInboundAtMs, erasureInputSeq })
+    .filter(([, value]) => value !== undefined));
 }
 export function textHash(text: string): string { return createHash('sha256').update(text.trim()).digest('hex').slice(0, 16); }
 export function isSanadEcho(existing: GatewaySanadField, text: string, tsMs: number): boolean {

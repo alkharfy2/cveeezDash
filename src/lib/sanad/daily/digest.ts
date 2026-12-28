@@ -28,6 +28,7 @@ import { claimableReconnect, prepareReconnect, writeReconnectClaim } from '../gm
 import { customerGmailConnected, readGmailToken } from '../gmail/oauth';
 import { runReconnectDigests } from './gmail-notices';
 import { returnForList, runSystemHandoffReturns } from '../gateway/auto-return';
+import { listHold } from '../gateway/ownership';
 import { releaseDigestExclusions } from './exclusions';
 
 export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'>, Pick<GmailHealthDeps, 'gmailConfig'> {
@@ -294,7 +295,10 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         await releaseDigestExclusions(db, ref.id, now(), config.testScope);
         if (committed?.status === 'skipped') {
           counts.skipped++;
-          const why = isSystemDigestSkip(committed.reason) ? committed.reason : held ? 'held_by_team' as const : null;
+          // Also when the colleague wrote in the second between taking the chat back and saving the list.
+          const team = held || ['handoff', 'gateway_control'].includes(committed.reason ?? '') && !!conv.gateway
+            && listHold((await db.doc(`gateway_conversations/${conv.gateway.conversationId}`).get()).data()?.sanad) !== 'none';
+          const why = isSystemDigestSkip(committed.reason) ? committed.reason : team ? 'held_by_team' as const : null;
           if (canAlert && conv.transport !== 'sim' && why) {
             await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: why, test: testAllocations,
               customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });

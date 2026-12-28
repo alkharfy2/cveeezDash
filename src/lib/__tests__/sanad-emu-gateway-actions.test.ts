@@ -99,6 +99,12 @@ async function main() {
     assert.equal((await ref(5).get()).data()!.sanad.owner, 'human');
     assert.equal((await ref(5).get()).data()!.sanad.reason, 'action_rollback');
     assert.equal((await ref(5).get()).data()!.sanad.seq, 2);
+    // «امسح بياناتي» while the return was under way: giving the chat back keeps it.
+    await seed(12, { sanad: { owner: 'human', seq: 3, reason: 'human_reply', protected: true, sinceMs: now } });
+    await assert.rejects(performGatewayAction({ ...deps, turn: async () => {
+      await ref(12).update({ 'sanad.erasureRequestedAtMs': now + 20, 'sanad.erasureInboundAtMs': now + 19 }); throw new Error('erased_meanwhile');
+    } }, { conversationId: ref(12).id, action: 'return', uid: 'moderator', role: 'admin', atMs: now + 20 }), /erased_meanwhile/);
+    { const kept = (await ref(12).get()).data()!.sanad; assert.deepEqual([kept.owner, kept.reason, kept.seq, kept.erasureRequestedAtMs, kept.erasureInboundAtMs], ['human', 'human_reply', 5, now + 20, now + 19]); }
     await seed(6);
     await assert.rejects(performGatewayAction({ ...deps, turn: async () => {
       await ref(6).update({ 'sanad.owner': 'human', 'sanad.seq': 99 }); throw new Error('later_decision');

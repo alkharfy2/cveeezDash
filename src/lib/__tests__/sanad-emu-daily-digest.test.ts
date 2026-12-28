@@ -508,6 +508,8 @@ async function main() {
     // Written after the list was queued: it still leaves, and the chat stays with the colleague.
     await f.db.doc(`sanad_gateway_sessions/${session}`).set({ mode: 'live' });
     await staffWrote(racing, { 'sanad.seq': 12 }); let left = 0;
+    // The worker met a waiting message first, so the funnel says «a colleague» as well.
+    await racing.ref.update({ 'state.owner': 'human', 'state.handoff': { reason: 'moderator', atMs: nowMs, inboundId: null, resumeStage: 'active' } });
     const dispatch: DispatchDeps = { db: f.db, env, now: () => nowMs + 60_000, sleep: async () => {}, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
       claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
       send: async (_session, _address, _text, beforeSend) => { assert(await beforeSend()); left++; return `synthetic-held-${left}`; } };
@@ -525,6 +527,17 @@ async function main() {
     assert.equal(f.alerts.length, 1); assert.match(f.alerts[0].text, /رجّع لسند/u); assert.equal((await gateway(money).get()).data()!.sanad.owner, 'human');
     const released = (await f.db.doc(`sanad_allocations/${job.allocId}`).get()).data() as Allocation;
     assert.deepEqual([released.state, released.releaseReason, finallyReleased(released)], ['released', 'digest_excluded', false]);
+    // Sanad was reading «مش عايز أعيش» as the colleague wrote: the reason on the chat says a colleague, the hand-off says a crisis.
+    const crisis = await f.customer('gateway', 'live'); await crisis.item('kit');
+    await staffWrote(crisis, { 'sanad.handoff': { reason: 'distress', priority: 'high', atMs: nowMs - 31 * 60_000, status: 'pending' } });
+    await f.run(); assert.equal((await outbox(crisis)).length, 0); assert.equal((await gateway(crisis).get()).data()!.sanad.owner, 'human'); assert.equal(f.alerts.length, 2);
+    // Every job still waits for its translation: the day's list stays open, and goes out once there is one.
+    const waiting = await f.customer('gateway', 'live'); await waiting.item('email', 'needs_translation'); await staffWrote(waiting);
+    await f.run(); assert.deepEqual([(await waiting.digest()).status, (await waiting.digest()).reason], ['skipped', 'awaiting_translation']); assert.equal((await outbox(waiting)).length, 0);
+    assert.equal((await gateway(waiting).get()).data()!.sanad.owner, 'human', 'nothing goes out, so the colleague keeps the chat');
+    for (const key of f.statuses.keys()) if (f.statuses.get(key) === 'needs_translation') f.statuses.set(key, 'ready');
+    await f.run({ nowMs: nowMs + 5 * 60_000 }); assert.equal((await waiting.digest()).status, 'built'); assert.equal((await outbox(waiting)).filter(d => d.digestId).length, 1);
+    f.alerts.length = 1;
     // A customer who stopped is not a colleague's hold: skipped without an alert, as before.
     const stopped = await f.customer('gateway', 'live'); await stopped.item('kit'); await staffWrote(stopped, { 'sanad.stopInboundAtMs': nowMs - 1000 });
     await f.run(); assert.equal((await stopped.digest()).status, 'skipped'); assert.equal(f.alerts.length, 1);
