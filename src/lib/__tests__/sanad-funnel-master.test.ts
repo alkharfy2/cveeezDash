@@ -469,10 +469,12 @@ async function interviewCases() {
   assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'));
   // #184: nobody skips the name. The question says so by not offering it, and comes back in the same words until a name is given.
   const nameAsk = copy.interviewPrompt({ kind: 'name' }, ''); assert(!nameAsk.includes('تخطي')); assert(text(r)!.endsWith(nameAsk)); assert(!copy.INTERVIEW_INTRO.includes('تتخطاه'));
-  for (const no of ['تخطي', 'مش عايز', 'بلاش', 'ليه', 'لا', 'نفس الاسم', 'زي ما هو', 'كفاية كده', 'تخطي', '1']) {
+  for (const no of ['تخطي', 'مش عايز', 'بلاش', 'ليه', 'لا', 'نفس الاسم', 'زي ما هو', 'كفاية كده', 'تخطي', '1', 'بدون اسم', 'سيبها فاضية', 'skip']) {
     r = await step(r.state, inbound(no), core.services);
     assert.equal(text(r), nameAsk, no); assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'), no);
   }
+  // Their number, again and again, is no fault of ours: it never opens the way to a CV without a name.
+  for (let n = 0; n < 6; n++) { r = await step(r.state, inbound('01012345678'), core.services); assert(text(r)!.endsWith(nameAsk)); assert(!core.calls.includes('render')); }
   r = await step(r.state, inbound('أنا Aya Mohamed'), core.services);
   assert(!r.events.some(e => e.name === 'master_thin')); assert.equal(core.calls.filter(c => c === 'render').length, 1);
   assert.equal(core.getDraft().clauses.find(c => c.id === core.getDraft().sections.name)?.text, 'Aya Mohamed');

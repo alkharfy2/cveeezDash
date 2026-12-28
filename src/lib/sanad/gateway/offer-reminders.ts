@@ -3,7 +3,6 @@ import { runFunnelTurn } from '../funnel/runner';
 import { conversationRef, type Conversation } from '../funnel/store';
 import { customerTrack } from '../funnel/guided-state';
 import type { JobSearch } from '../funnel/types';
-import { awaitingFirstList } from '../plans/subscription';
 import type { Subscription } from '../plans/types';
 import { offerTerms, paymentMethodsFor, readSanadPlans } from '../plans/config';
 import { sanadLog } from '../redact';
@@ -13,7 +12,7 @@ import { timestampMs } from './action-rules';
 import { SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
 import { gatewayInboundId } from './ids';
-import { listHold, type GatewaySanadField } from './ownership';
+import { listHold, textHash, type GatewaySanadField } from './ownership';
 
 export const OFFER_REMINDERS_DOC = 'sanad_digest_runs/offer_reminders';
 /** One list, approved by the owner customer by customer. It empties itself, so nobody is ever written to twice. */
@@ -69,7 +68,7 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   if ((s.lastStaffMessageAtMs ?? 0) > list.listedAtMs) return 'skipped:staff';
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
   if (!conv || conv.gateway?.conversationId !== item.id) return 'skipped:chat';
-  if (item.subscriber) return tellSubscriber(deps, item, list, { nowMs, g, s, conv, runtime, wroteAtMs });
+  if (item.subscriber) return tellSubscriber(deps, item, { nowMs, g, s, conv, runtime, wroteAtMs });
   // Nothing is sold to a subscriber; their chat can still come back to Sanad (#180).
   if (!item.back && (conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists)) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
@@ -111,16 +110,22 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
 }
 
 /** Their list was late and the owner approved what to tell them. Right after a message of theirs, the reply to that one goes first. */
-async function tellSubscriber(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authorize'>, item: OfferReminderList['items'][number], list: OfferReminderList,
+async function tellSubscriber(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authorize'>, item: OfferReminderList['items'][number],
   { nowMs, g, s, conv, runtime, wroteAtMs }: { nowMs: number; g: FirebaseFirestore.DocumentData; s: GatewaySanadField; conv: Conversation; runtime: Awaited<ReturnType<typeof readSanadRuntimeFresh>>; wroteAtMs: number }): Promise<string> {
   const text = item.text ?? '', sub = (await deps.db.doc(`sanad_subscriptions/${s.convId}`).get()).data() as Subscription | undefined;
   if (!text.trim() || /جنيه/u.test(text) || mobilesIn(text).length) return 'skipped:text';
   if (!conv.state.paid || sub?.status !== 'active' || (sub.endsAtMs ?? 0) <= nowMs) return 'skipped:no_subscription';
   if (g.optedOut || s.stopped || s.owner !== 'sanad') return 'skipped:owner';
-  if (awaitingFirstList(sub) || nowMs - wroteAtMs < 5 * 60_000) return 'waiting:list';
+  // A list with jobs on it that really went out in this subscription, whatever its plan.
+  const listed = (await deps.db.collection('sanad_digests').where('convId', '==', s.convId).get()).docs.map(d => d.data())
+    .some(d => typeof d.sentAtMs === 'number' && d.sentAtMs >= (sub.startedAtMs ?? 0) && d.items?.length > 0);
+  if (!listed || nowMs - wroteAtMs < 5 * 60_000) return 'waiting:list';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g);
   const done = await (deps.turn ?? runFunnelTurn)({ ...deps, runtime, nowMs }, { transport: 'gateway', chatKey, numberKey,
     gateway: { gatewayConversationId: item.id, session: String(g.channelNumberId), workId: null, messageDocId: null, storedFileId: null },
-    input: { kind: 'offer_reminder', reminderId: list.listId, atMs: nowMs, text, subscriber: true } });
+    input: { kind: 'offer_reminder', reminderId: `subscriber_${textHash(text)}`, atMs: nowMs, text, subscriber: true } });
+  // The same words are one turn for this customer, on whatever list they stand.
+  if (done.status === 'duplicate') return 'skipped:told';
+  if (done.status === 'busy') return 'waiting:busy';
   return done.status === 'ok' ? done.replies.length ? 'sent' : 'skipped:state' : `failed:${done.status}`;
 }
