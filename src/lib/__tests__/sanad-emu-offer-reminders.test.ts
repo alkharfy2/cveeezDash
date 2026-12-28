@@ -147,19 +147,21 @@ async function main() {
     const sub = db.doc(`sanad_subscriptions/${conversation(20).id}`), sorry = 'أهلًا بحضرتك 🌷\nأول قايمة وصلتك النهارده.\n1. خبرتك في السكرتارية كام سنة؟\n2. اسمك بالكامل زي ما تحبي يتكتب في الـCV.';
     await gateway(20).update({ 'sanad.owner': 'sanad', 'sanad.reason': 'returned', 'sanad.detail': null, 'sanad.lastStaffMessageAtMs': 0 }); const items = [{ id: id(20), text: sorry, subscriber: true as const }];
     const trialPeriod = { activationId: 'a', planId: 'p', priceEgp: 250, startMs: clock, endMs: TEN + 90 * HOUR, kind: 'new', by: 'staff', guarantee: null };
-    await sub.set({ status: 'active', endsAtMs: TEN + 90 * HOUR, periods: [{ ...trialPeriod, daysFromFirstList: 7 }] });
+    await sub.set({ status: 'active', startedAtMs: TEN - 30 * HOUR, endsAtMs: TEN + 90 * HOUR, periods: [trialPeriod] });
+    const digest = db.doc(`sanad_digests/${conversation(20).id}_d`); await digest.set({ convId: conversation(20).id, items: [], sentAtMs: TEN - HOUR }); // «no jobs today» is no list
     await list(items, { listedAtMs: TEN - 20 * HOUR }); assert.equal(await pass(TEN), 'waiting:list'); assert.equal((await queued(20)).length, 0);
-    await sub.update({ periods: [trialPeriod] }); const before20 = await state(20);
-    assert.equal(await pass(TEN + 2 * MIN), 'sent'); assert.deepEqual((await queued(20)).map(r => r.text), [sorry]);
+    await digest.set({ convId: conversation(20).id, items: [{ n: 1 }] }); assert.equal(await pass(TEN + 90_000), 'waiting:list'); await digest.update({ sentAtMs: TEN - 40 * HOUR }); assert.equal(await pass(TEN + 180_000), 'waiting:list', 'an earlier subscription'); await digest.update({ sentAtMs: TEN - HOUR }); const before20 = await state(20);
+    assert.equal(await pass(TEN + 5 * MIN), 'sent'); assert.deepEqual((await queued(20)).map(r => r.text), [sorry]);
     { const after20 = await state(20); assert.deepEqual([after20.stage, after20.payment ?? null, after20.awaiting ?? null, after20.owner], [before20.stage, before20.payment ?? null, before20.awaiting ?? null, 'sanad']); }
-    assert.equal(await pass(TEN + 4 * MIN), null); assert.deepEqual((await db.doc(OFFER_REMINDERS_DOC).get()).data()!.results, ['sent']); await settle(20);
+    assert.equal(await pass(TEN + 7 * MIN), null); assert.deepEqual((await db.doc(OFFER_REMINDERS_DOC).get()).data()!.results, ['sent']); await settle(20);
+    await list(items, { listId: `again${tag}` }); assert.equal(await pass(TEN + 7 * MIN), 'skipped:told'); assert.equal((await queued(20)).length, 0, 'the same words never twice, on another list either');
     // Just after a message of theirs it waits; a price, a number, a chat with a colleague and a subscription that ended stop it.
-    await gateway(20).update({ lastInboundAt: Timestamp.fromMillis(TEN + 5 * MIN) }); await list(items, { listId: `second${tag}` }); assert.equal(await pass(TEN + 6 * MIN), 'waiting:list'); assert.equal(await pass(TEN + 11 * MIN), 'sent'); await settle(20);
+    await gateway(20).update({ lastInboundAt: Timestamp.fromMillis(TEN + 5 * MIN) }); await list([{ ...items[0], text: sorry + '\nشكرًا.' }], { listId: `second${tag}` }); assert.equal(await pass(TEN + 6 * MIN), 'waiting:list'); assert.equal(await pass(TEN + 11 * MIN), 'sent'); await settle(20);
     for (const [bad, patch, expected] of [[`${sorry} بـ250 جنيه`, {}, 'skipped:text'], [`${sorry} ${NUMBER}`, {}, 'skipped:text'], [sorry, { 'sanad.owner': 'human', 'sanad.reason': 'human_reply' }, 'skipped:owner'], [sorry, { 'sanad.owner': 'human', 'sanad.lastStaffMessageAtMs': TEN + 11 * MIN }, 'skipped:staff']] as const) {
       await gateway(20).update({ 'sanad.owner': 'sanad', 'sanad.lastStaffMessageAtMs': 0, ...patch }); await list([{ ...items[0], text: bad }]); assert.equal(await pass(TEN + 12 * MIN), expected);
     }
     await gateway(20).update({ 'sanad.owner': 'sanad', 'sanad.lastStaffMessageAtMs': 0 }); await sub.update({ endsAtMs: TEN }); await list(items); assert.equal(await pass(TEN + 12 * MIN), 'skipped:no_subscription'); assert.equal((await queued(20)).length, 0);
-    await sub.delete();
+    await sub.delete(); await digest.delete();
 
     // (4b) #148: chats the staff hold go back to Sanad. `answer` reads what waits; `quiet` sends nothing, also from the waiting-customers pass; an erased chat starts fresh in silence.
     clock = TEN - 5 * HOUR; const { answerWaitingCustomers } = await import('../sanad/gateway/unanswered'); const held = [21, 22, 23, 24, 25];

@@ -1472,7 +1472,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
         const retry = gap.kind === 'contact' && grammar.malformedEmail(answer) ? copy.EMAIL_TYPO_HINT : naming ? copy.INTERVIEW_RETRY_NAME : copy.INTERVIEW_RETRY;
         // Only a fault of ours that lasts lets a CV go on without a name.
-        if (applied.error === 'unavailable' || ++i.attempts < (naming ? 4 : 2)) { reply(`${retry}\n\n${i.prompt}`); return; }
+        if (applied.error === 'unavailable' || naming && contact || ++i.attempts < (naming ? 4 : 2)) { reply(`${retry}\n\n${i.prompt}`); return; }
         // Final test, Dec 16: the languages answer failed twice and vanished; the customer thought it was saved.
         i.skipped++; reply(copy.INTERVIEW_GAVE_UP);
       } else {
