@@ -401,6 +401,84 @@ async function privacyAndCompanies() {
   console.log('✓ privacy and companies: the yes that names them, the no to them alone, and the first wording');
 }
 
+const chosen = (c: ReturnType<typeof chat>): string | undefined => c.state.guided?.chosen?.vacancyId;
+
+/** #181: a question about a job, a new wish and «التلاتة كويسين» choose nothing. 11 of 48 «choices» were one of these, and each got the price (Dec 25-28). */
+async function aQuestionIsNoChoice() {
+  const list = [job(1, { titleAr: 'مودريتور شباب', employerAr: 'مصنع الناصر' }), job(2, { titleAr: 'كول سنتر عربي', employerAr: 'بنك مصر' }, { salaryAr: '8000 جنيه' }), job(3, { titleAr: 'ويتر', employerAr: 'مطعم النور' })];
+  const at = async () => { const c = chat({ jobs: [list] }); await c.say('خدمة عملاء، سنتين، القاهرة'); has(await c.say('1'), 'مودريتور شباب', 'كول سنتر عربي', 'ويتر'); return c; };
+  for (const said of ['رقم 2 فين في الجيزه', 'يعنى ايه مودريتور', 'أنهى منهم له مواصلات ذهاب وعوده', 'ممكن رقم واحد اعرف المكان فين بالظبط والتفاصيل', 'رقم 2 هي الوظيفه ايه', 'هو في انهي حته', 'ممكن رقم المدرسه',
+    'وظيفه في الشيخ زايد لو سمحت', 'بص انا عاوز شغل معاك فيها مواصلات', 'مثلا اركب من عند كشري هند', 'دي مهنيه انا معيه رخصه قياده خاصه', 'العشر من رمضان بالنسبه لي بعيده اقرب مكان لي يا اما محافظه الفيوم', 'الثلاثه كويسين', 'تانية ثانوي، ولم أكمل', 'عايز انزل جنب واحد بيسوق عربيه', 'مفيش أمن في مصنع في بورسعيد', 'او مشرف في مصنع']) {
+    const c = await at(), text = await c.say(said);
+    assert.equal(chosen(c), undefined, `«${said}» chose a job: ${text}`); lacks(text, '250'); assert.ok(text, said); assert.equal(c.events.includes('job_chosen'), false, said); assert.equal(c.state.owner, 'sanad', said);
+  }
+  { const c = await at(); has(await c.say('رقم 2 المرتب كام؟'), '8000 جنيه'); assert.equal(chosen(c), undefined); has(await c.say('عايز تفاصيل رقم 2'), 'كول سنتر عربي', '8000 جنيه'); assert.equal(chosen(c), undefined); has(await c.say('2'), 'كول سنتر عربي'); assert.equal(chosen(c), 'v2'); }
+  { const c = await at(); has(await c.say('عايز رقم 2 بس المرتب كام'), '8000 جنيه', 'اكتب رقمها'); await c.say('رقم 2'); assert.equal(chosen(c), 'v2', 'the pay first, then the choice'); }
+  { const c = await at(); await c.say('الثلاثه كويسين'); await c.say('1'); assert.equal(chosen(c), 'v1', 'which of them, then'); }
+  // The second review's: other shapes of a question, and a no to one job by its number.
+  for (const said of ['رقم 2 ينفع للطلبة', 'رقم 2 متاحة لسه', 'عايز اسأل عن رقم 2 فيها سكن', 'يعني اي مودريتور', 'تمام يعني ايه مودريتور', 'رقم 2 بعيدة عليا', 'هل ينفع أقدم على رقم 2', 'هل رقم 2 مناسبة للبنات', 'رقم 2 كويسة بس بعيدة عليا', 'عايز شغل في الجيزة من الساعة 2']) { const c = await at(), text = await c.say(said); assert.equal(chosen(c), undefined, `«${said}»: ${text}`); lacks(text, '250'); }
+  { const c = chat({ jobs: [list, [job(4)]] }); await c.say('خدمة عملاء، سنتين، القاهرة'); await c.say('1'); has(await c.say('عايز شغل في الجيزة بمرتب كام في الشهر'), 'وظيفة 4'); assert.equal(c.state.jobSearch?.place?.governorate, 'giza', 'another place is a search, no question about these ads'); }
+  for (const [said, id] of [['رقم اتنين كويسة', 'v2'], ['رقم تلاته مناسبه', 'v3'], ['ماشي خليك في مصنع الناصر هنيجي بكره', 'v1'], ['عايز شغل المودريتور', 'v1'], ['عايز رقم 2 سني 25 سنة', 'v2'], ['التانية بعيدة بس مناسبة', 'v2'], ['1', 'v1'], ['رقم 1', 'v1'], ['الاولى', 'v1'], ['رقم3', 'v3'], ['٣', 'v3'], ['كول سنتر عربي للبنك', 'v2'], ['ويتر تقديم صح', 'v3'], ['أنا هقدم على رقم 2', 'v2'], ['انا عايز التانية', 'v2'], ['التانيه كويسه', 'v2']] as const) {
+    const c = await at(), text = await c.say(said); assert.equal(chosen(c), id, `«${said}»: ${text}`);
+  }
+  console.log('✓ a question about a job is answered and chooses nothing; a real choice still does');
+}
+
+/** #182: the ad's own age and degree, before the price and before the payment. */
+async function whoTheAdTakes() {
+  const young = job(1, { titleAr: 'مندوب مبيعات' }, { ageMin: 20, ageMax: 30 }), open = job(2, { titleAr: 'كاشير' }, { ageMin: 21, ageMax: 50 }), high = job(3, { titleAr: 'محاسب' }, { degreeAr: 'بكالوريوس' }), later = job(4, { titleAr: 'أمين مخزن' });
+  const at = async (over: ChatConfig = {}) => { const c = chat({ jobs: [[young, open, high], [open, high, later], []], ...over }); await c.say('مبيعات، سنتين، القاهرة'); has(await c.say('1'), 'اكتب رقمها'); return c; };
+  for (const said of ['الأولى مناسبة بس السن 42', 'انا عمري 42 سنه']) {
+    const c = await at(), text = await c.say(said); lacks(text, '250', 'مندوب مبيعات'); has(text, 'كاشير', 'أمين مخزن'); assert.equal(chosen(c), undefined, said); assert.equal(c.state.guided!.age, 42);
+  }
+  for (const [said, degree] of [['معايا دبلوم صنايع', 2], ['تعليم متوسط', 2], ['مؤهل فوق متوسط', 3], ['خريج كلية حقوق', 4], ['من غير مؤهل عالي معايا دبلوم', 2], ['انا مش متعلم', 0], ['معايا مؤهل اعدادية', 1], ['تانية ثانوي، ولم أكمل', null], ['انا تانيه ثانوي منازل', null], ['طالب في كلية تجارة', null], ['مدرس ثانوي', null], ['مفيش شهادة خبرة', null], ['لازم بكالوريوس؟', null], ['انا معايا دبلوم مش بكالوريوس', 2], ['انا معايا دبلوم ينفع ولا بكالوريوس', 2], ['معايا دبلوم وعايز شغل من غير مؤهل', 2], ['مش معايا بكالوريوس', null], ['معايا بكالوريوس تجارة', 4], ['عايز شغل من غير مؤهل', 0], ['تجارة', null]] as const) assert.equal(hear.saidDegree(said), degree, said);
+  for (const [said, age, years] of [['انا عمري 15 سنه', 15, null], ['عندي 16 سنة', 16, null], ['انا عمري 15سنه', 15, null], ['عندي 16 سنة من الجيزة', 16, null], ['بقالي 20 سنة في المجال', null, 20], ['عندي 15 سنة في المبيعات', null, 15], ['مكتوب لحد 30 سنة وانا 35', 35, null], ['مكتوب من 20 ل 30 سنة', null, null], ['انا 28 سنه', 28, null], ['عندي 16 سنة وعايز شغل', 16, null], ['السن 20-30', null, null], ['مطلوب كاشير السن 25 سنة', null, null], ['سن49', 49, null], ['عندي 15 سنة خبرة', null, 15], ['عمري 45 سنه وخبره 20 سنه', 45, 20], ['سني 25 وخبرة 3 سنين', 25, 3]] as const) assert.deepEqual([hear.saidAge(said), hear.saidYears(said)], [age, years], said);
+  assert.equal(hear.saidLicence('دي مهنيه انا معيه رخصه قياده خاصه'), 'private');
+  { const c = await at({ jobs: [[young, open, high], [young, open, later]] }), text = await c.say('معايا دبلوم تجارة'); lacks(text, 'محاسب', '250'); has(text, 'تمام.', 'مندوب مبيعات', 'كاشير'); assert.equal(c.state.guided!.degree, 2);
+    const guide = c.calls.filter(call => call.name === 'suggestJobs').at(-1)!.args[2] as { degree?: number; exclude?: string[] }; assert.equal(guide.degree, 2); assert.ok(!guide.exclude?.includes('v1'), 'what fits them may come back'); }
+  { const c = await at(); has(await c.say('معايا بكالوريوس تجارة'), 'تمام.', 'اكتب رقمها'); await c.say('3'); assert.equal(chosen(c), 'v3', 'a degree the ad takes'); }
+  // The offer is on their screen, and only now they say how old they are.
+  { const c = await at(); await c.say('1'); assert.equal(chosen(c), 'v1'); const text = await c.say('انا عندي 45 سنة ينفع؟'); lacks(text, '250', 'مندوب مبيعات'); has(text, 'كاشير'); assert.equal(chosen(c), undefined); }
+  { const c = await at(); await c.say('2'); const text = await c.say('انا عندي 45 سنة ينفع؟'); assert.equal(chosen(c), 'v2', text); has(text, '«نبدأ»'); }
+  // Fifteen years old is an age, not fifteen years of work, and no ad here says it takes them.
+  { const c = await at({ jobs: [[young, open, high], [young, open, later], [], []] }), text = await c.say('انا عمري 15 سنه'); lacks(text, '250', 'كاشير', 'أمين مخزن'); assert.equal(c.state.guided!.age, 15); assert.notEqual(c.state.guided!.years, 15); assert.equal(c.events.includes('offer_shown'), false); }
+  { const c = chat({ jobs: [[job(1, {}, { ageMin: 16 }), job(2)]] }); await c.say('مبيعات، سنتين، القاهرة، سني 17'); const text = await c.say('1'); has(text, 'عمال نظافة'); lacks(text, 'عامل نظافة مكاتب'); }
+  // They say it only in the questions of the CV, before the money: another job, and the questions go on from there.
+  for (const [age, back] of [['42', true], ['25', false]] as const) {
+    const c = await at(); await c.say('1'); await c.say('نبدأ'); has(await c.say('1'), 'السؤال الأول'); has(await c.say('محمد علي حسن'), 'سنّك كام');
+    const text = await c.say(age);
+    if (!back) { has(text, 'السؤال التالت'); continue; }
+    lacks(text, '250', 'مندوب مبيعات', 'السؤال التالت'); has(text, 'كاشير'); assert.equal(chosen(c), undefined); assert.equal(c.state.guided!.cv!.age, 42);
+    await c.say('1'); assert.equal(chosen(c), 'v2'); has(await c.say('نبدأ'), 'ساكن فين'); assert.equal(c.state.guided!.cv!.name, 'محمد علي حسن', 'nothing is asked twice');
+  }
+  // Said together with something else, at another step, or put in other words by a model: it counts all the same.
+  const priced = (text: string, said: string) => assert.ok(!/250|01000000000/u.test(text), `«${said}» got the price: ${text}`);
+  { const c = await at(); await c.say('1'); priced(await c.say('سني 17 في الجيزة'), 'سني 17 في الجيزة'); assert.equal(chosen(c), undefined); priced(await c.say('ادفع ازاي'), 'ادفع ازاي'); }
+  { const c = await at(); priced(await c.say('رقم 1 كويسة بس سني 17 من القاهرة'), 'سني 17'); assert.equal(chosen(c), undefined); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); priced(await c.say('سني 42'), 'سني 42'); priced(await c.say('ادفع ازاي'), 'ادفع ازاي'); assert.equal(chosen(c), undefined); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('2'); priced(await c.say('انا محمد حسن عمري 16 سنة ومعايا دبلوم'), 'عمري 16'); priced(await c.say('خلصت'), 'خلصت'); assert.equal(chosen(c), undefined); assert.equal(c.state.guided!.cv!.notes?.length, 1, 'what they wrote is kept'); }
+  { const c = await at(); await c.say('2'); await c.say('نبدأ'); await c.say('2'); await c.say('محمد حسن علي\n2. 25\nالمقطم القاهرة\nدبلوم تجارة 2015'); assert.deepEqual([c.state.guided!.age, c.state.guided!.degree, chosen(c)], [25, 2, 'v2']); has(await c.say('خلصت'), '250'); }
+  // The age passed the first ad and must still count when the degree brings another list.
+  { const c = await at({ jobs: [[high, open], [young, later], []] }); await c.say('1'); await c.say('نبدأ'); await c.say('1'); for (const said of ['محمد علي حسن', '42', 'القاهرة']) await c.say(said); const text = await c.say('دبلوم'); lacks(text, 'مندوب مبيعات', '250'); has(text, 'أمين مخزن'); }
+  for (const said of ['سني 15', 'معايا دبلوم']) { const c = chat({ jobs: [[high, job(5, { titleAr: 'محاسب أول' }, { degreeAr: 'عالي', ageMin: 21 })], []] }); await c.say('مبيعات، سنتين، القاهرة'); let text = await c.say(said); if (c.state.guided!.step === 'confirm') text = await c.say('1'); lacks(text, 'محاسب'); }
+  { const c = await at({ jobs: [[open, high], []] }); await c.say('1'); assert.equal(chosen(c), 'v2'); }
+  { const c = await at({ jobs: [[young, open], [later]] }); await c.say('2'); has(await c.say('انا عندي 45 سنة ينفع؟'), '«نبدأ»'); const text = await c.say('رقم 1'); lacks(text, '250'); assert.notEqual(chosen(c), 'v1', 'the age they gave a minute ago'); }
+  { const c = await at({ jobs: [[young, job(6, { titleAr: 'عامل تعبئة' }, { ageMin: 16 })]] }); await c.say('انا سني 17 وعايز رقم 2'); assert.equal(chosen(c), 'v6', 'the second takes them'); }
+  { const c = await at({ jobs: [[young, open], [], [young, open]] }); has(await c.say('سني 15'), 'مفيش'); has(await c.say('سني 15'), 'تمام'); has(await c.say('دلوقتي سني 25'), 'مندوب مبيعات', 'كاشير'); }
+  // In the middle of the questions, in several lines at once, and after a month was picked for the first job.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); priced(await c.say('سني 16 ادفع ازاي'), 'سني 16 ادفع ازاي'); assert.equal(chosen(c), undefined); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('3'); await c.say('سني 16'); priced(await c.say('ادفع ازاي'), 'old CV'); }
+  { const c = await at({ jobs: [[young, open], [open, high, later], []] }); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); const text = await c.say('42\nالقاهرة\nدبلوم'); lacks(text, 'محاسب', '250'); has(text, 'كاشير'); }
+  { const c = await at(); await c.say('1'); await c.say('الباقات'); await c.say('2'); await c.say('سني 42'); has(await c.say('1'), '250'); const text = await c.say('ادفع ازاي'); has(text, '250'); lacks(text, '900'); }
+  for (const second of ['2. مواليد 2010', '2. 16 عام', '2- 16']) { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('2'); await c.say(`محمد حسن علي\n${second}\n3. القاهرة`); priced(await c.say('خلصت'), second); }
+  for (const said of ['ابني 16 سنة', 'ساكن في 16 شارع النصر', 'المرتب 16 الف', 'الشغل 16 ساعة']) { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); await c.say(said); assert.equal(chosen(c), 'v1', said); assert.equal(c.state.guided!.cv!.age, undefined, said); }
+  for (const said of ['السن 20-30؟', 'مطلوب مندوب مبيعات السن 25 سنة']) { const c = await at(); await c.say('سني 17'); await c.say(said); assert.equal(c.state.guided!.age, 17, said); }
+  { const c = await at(); const text = await c.say('عندي 16 سنة وعايز شغل'); priced(text, 'عندي 16 سنة وعايز شغل'); assert.equal(c.state.guided!.age, 16); }
+  // The account is on their screen: nobody is sent back.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('2'); await c.say('محمد حسن علي، المقطم، دبلوم تجارة'); has(await c.say('خلصت'), '250'); await c.say('سني 42'); assert.equal(chosen(c), 'v1'); }
+  console.log('✓ nobody gets the price of a job whose ad does not take them');
+}
+
 async function classicStaysAndSmallRules() {
   // Seen in the first run on production: «سنة خبرة» was asked about again, and a company was named twice.
   for (const [said, years] of [['كاشير، سنة خبرة، القاهرة', 1], ['خبرة سنة', 1], ['عندي 25 سنة وخبرة سنتين', 2], ['عندي 30 سنة ومعايا 3 سنين خبرة', 3], ['خبرة 20 سنة', 20], ['عندي 25 سنة', null], ['من غير خبرة', 0]] as const) assert.equal(hear.saidYears(said), years, said);
@@ -429,7 +507,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, beforeItArrived, theFirstEvening, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, beforeItArrived, theFirstEvening, theOffer, theQuestions, noAnswers, leaving, nothingPromised, askedBeforeTheYes, privacyAndCompanies, aQuestionIsNoChoice, whoTheAdTakes, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();

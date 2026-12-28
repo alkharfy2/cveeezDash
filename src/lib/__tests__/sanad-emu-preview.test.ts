@@ -333,6 +333,12 @@ async function main() {
       assert.equal(list.length, 3, JSON.stringify(list)); assert.equal(new Set(titles(list)).size, 3); assert.equal(titles(list)[2], 'محاسب تكاليف مصنع/male');
       assert.equal((await suggestJobs(db, 'nobody', NOW, { ...query, gender: 'female' })).length, 2);
       assert.deepEqual(titles(await suggestJobs(db, 'nobody', NOW, { ...query, gender: 'male' })).filter(t => t.includes('مصنع')), ['محاسب تكاليف مصنع']);
+      // #182: the ad's own age and degree. Without a guide (the classic chat) nothing changes.
+      await db.doc(`${COL.postings}/p_open`).update({ description: 'السن لا يزيد عن 30 سنة\nالمؤهل: بكالوريوس' });
+      for (const [guide, shown] of [[{ age: 42 }, false], [{ degree: 2 }, false], [{ age: 25, degree: 4 }, true], [{}, true]] as const)
+        assert.equal(titles(await suggestJobs(db, 'nobody', NOW, query, null, guide)).includes('محاسب تكاليف أول'), shown, JSON.stringify(guide));
+      assert.deepEqual(await suggestJobs(db, 'nobody', NOW, query, null, { age: 15 }), [], 'no ad here says it takes somebody of 15');
+      assert.ok(titles(await suggestJobs(db, 'nobody', NOW, query)).includes('محاسب تكاليف أول'));
       for (const [gender, count] of [[null, 3], ['female', 2], ['male', 3]] as const) {
         const { result } = { result: await buildFreePreview(deps, { ...profile, gender }) };
         assert.equal(result.items.length, count, `${gender}: ${JSON.stringify(titles(result.items))}`); assert.equal(new Set(result.items.map(i => i.titleAr)).size, count);

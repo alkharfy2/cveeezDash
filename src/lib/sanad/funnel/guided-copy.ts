@@ -83,7 +83,7 @@ export function adLinesAr(job: GuidedJob): string[] {
     ad.degreeAr && `المؤهل: ${ad.degreeAr}`, ad.ageAr && `السن: ${ad.ageAr}`, ad.deadlineMs && `آخر ميعاد للتقديم: ${dayAr(ad.deadlineMs)}`,
   ].filter((line): line is string => !!line);
 }
-const jobBlockAr = (job: GuidedJob, i: number, one: boolean): string => [
+export const jobBlockAr = (job: GuidedJob, i: number, one: boolean): string => [
   `*${one ? '' : `${ORDINALS[i][0]} : ${ORDINALS[i][1]} `}${jobNameAr(job)}*${job.onlyFor ? ` (${job.onlyFor === 'female' ? 'للسيدات بس' : 'للرجال بس'})` : ''}`, ...adLinesAr(job),
 ].join('\n');
 const countAr = (n: number, f: F): string => n === 1 ? `دي أقرب وظيفة ${w(f, 'ليك', 'ليكي')}:` : `دي أقرب ${n === 2 ? 'وظيفتين' : `${n} وظايف`} ${w(f, 'ليك', 'ليكي')}:`;
@@ -237,7 +237,7 @@ const AD_LABEL: Record<AdQuestion, (job: GuidedJob) => string | null> = {
 };
 const AD_NAME: Record<AdQuestion, string> = { salary: 'المرتب', age: 'السن', hours: 'المواعيد', degree: 'المؤهل', place: 'المكان', deadline: 'آخر ميعاد للتقديم', employer: 'الشركة' };
 export const adAnswerAr = (kind: AdQuestion, jobs: readonly GuidedJob[]): string => jobs.length === 1
-  ? `${AD_NAME[kind]} في ${jobNameAr(jobs[0])}: ${AD_LABEL[kind](jobs[0]) ?? 'مش مكتوب في الإعلان'}.`
+  ? `${AD_NAME[kind]} في ${jobNameAr(jobs[0])}: ${AD_LABEL[kind](jobs[0]) ?? 'مش مكتوب في الإعلان'}.${kind === 'place' && !jobs[0].ad.addressAr ? ' العنوان بالتفصيل عند الشركة نفسها.' : ''}`
   : `${AD_NAME[kind]} حسب الإعلانات:\n${jobs.map((job, i) => `${i + 1}. ${jobNameAr(job)}: ${AD_LABEL[kind](job) ?? 'مش مكتوب في الإعلان'}`).join('\n')}`;
 export const howToApplyAr = (f: F): string => `التقديم بيكون من لينك أو رقم في الإعلان نفسه. ${w(f, 'اختار', 'اختاري')} الوظيفة، ومع الاشتراك أبعتلك طريقة التقديم وCV مخصوص ليها.`;
 export const paysWhomAr = (terms: OfferTerms | null, f: F): string => `أيوه، ${w(f, 'إنت اللي بتدفع', 'إنتي اللي بتدفعي')} لـCVeeez${terms ? ` ${terms.trial.priceEgp} جنيه` : ''} مقابل الـCV والبحث. الشركة مش بتاخد منك فلوس، والوظايف اللي فوق مجانية.`;

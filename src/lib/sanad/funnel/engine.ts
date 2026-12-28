@@ -2387,7 +2387,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   /** #176: a model says what the message means. The rules get that in words they know, unless they hear the same in the customer's own; a question is answered
    * right here. True = the turn is over. */
   async function readIt(): Promise<boolean> {
-    if (m.kind === 'text') guided.begin();
+    if (m.kind === 'text') { guided.begin(); guided.remember(m.text.trim()); }
     spot = readSpot();
     const text = m.text.trim();
     // Before the consent question nobody answered «بياناتي بتروح لمين؟»: it was «السؤال ده مش عندي إجابته» or the menu again.

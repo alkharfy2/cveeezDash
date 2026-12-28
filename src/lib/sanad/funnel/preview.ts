@@ -21,7 +21,7 @@ import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import { FUNNEL_LIMITS, type Avoid, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
 import { avoidsJob, isRemoteTitle, nearbyJobs } from './job-search';
-import { licenceFits, readJobAd, type JobAd } from './ad-details';
+import { licenceFits, personFits, readJobAd, type JobAd } from './ad-details';
 import type { JobGuide } from './guided-state';
 import { jobVisible } from '../jobs/visibility';
 
@@ -111,8 +111,7 @@ function funnelPool(db: Firestore, nowMs: number, includeSynthetic: boolean): Re
 
 /** What the ad itself says against this customer. Something the ad does not say is no reason to hide it. */
 function adSuits(ad: JobAd, guide: JobGuide): boolean {
-  if (guide.age != null && (ad.ageMin !== undefined && guide.age < ad.ageMin || ad.ageMax !== undefined && guide.age > ad.ageMax)) return false;
-  return !(guide.licence && !licenceFits(guide.licence, ad)) && !(guide.minSalary && ad.salaryMax !== undefined && ad.salaryMax < guide.minSalary);
+  return personFits(ad, guide) && !(guide.licence && !licenceFits(guide.licence, ad)) && !(guide.minSalary && ad.salaryMax !== undefined && ad.salaryMax < guide.minSalary);
 }
 
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. `guide`: the ad behind each job comes with it (#171). */

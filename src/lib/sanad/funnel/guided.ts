@@ -18,6 +18,7 @@ import type { OfferTerms } from '../plans/config';
 import type { PaymentMethod, PaymentMethodId } from '../plans/types';
 import { erasureActive } from './erasure';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
+import { personFits, type Degree } from './ad-details';
 import { customerPlace, refusesPlace } from './customer-place';
 import * as say from './guided-copy';
 import * as hear from './guided-hear';
@@ -112,13 +113,17 @@ export function createGuided(c: GuidedContext) {
   };
   /** «يا فندم انا مدير حركه سيارات» chose the job at «العالمية لبلاستيك السيارات» and got its price (Dec 26): a word of an ad is a choice only when the model heard no search in it. */
   const picked = (text: string, jobs: readonly GuidedJob[]): ReturnType<typeof hear.pickedJob> => {
-    const pick = hear.pickedJob(text, jobs);
+    const pick = hear.farForMe(text) ? null : hear.pickedJob(text, jobs);
+    if (pick && pick !== 'many' && pick.named && hear.wishesForWork(text)) return null;
     // With nobody to read it, «انا مدير حركة سيارات» says so by itself; «انا عايز التانية» does not.
     // «أنا هقدم على رقم 2» names the job by its number; «أنا مهتم بالمبيعات» names a kind of work.
     const value = normalizeLoose(text), chooses = / \S{0,2}(?:عايز|عاوز|محتاج|اختار|اخترت|عاجب|يناسب|مناسب)/u.test(value) || !!pick && pick !== 'many' && !pick.named && / (?:\S{0,2}ختار\S*|[هح]?ا?قدم|\S{0,2}(?:مهتم|رقم|وظيفه|ناوي|شايف|عجب)\S*)(?= |$)/u.test(value) && !/(?:^| )(?:قدمت|مقدم\S?|اترفض\S*|رفضو\S*|اتقبل\S*)(?= |$)/u.test(value);
     const themselves = ['tell', 'search', 'other_jobs'].includes(c.readAs() ?? '') || c.readAs() === null && /^(?:يا \S+ )?(?:(?:و|ف)?انا|بشتغل|شغال\S?|اشتغلت|كنت)(?= )/u.test(value) && !chooses;
     return pick && pick !== 'many' && !pick.digit && themselves ? null : pick;
   };
+  /** The job is named in a question, not chosen (#181): what its ad says, and the same open question. Null = nobody here can explain it («يعني ايه مودريتور»). */
+  const asksOnly = (text: string): boolean => hear.asksAboutJob(text) || c.readAs() === 'ask' && !hear.choosesJob(text);
+  const adBlock = (text: string, jobs: readonly GuidedJob[], at: number): string | null => /(?:^| )يعني (?:ايه|اي)(?= |$)/u.test(normalizeLoose(text)) ? null : say.jobBlockAr(jobs[at], at, jobs.length === 1);
   const tell = (one: GuidedAsk): void => { g().told = [...new Set([...g().told ?? [], one])]; };
 
   // ── what is known, in their words ─────────────────────────────────────────
@@ -219,13 +224,30 @@ export function createGuided(c: GuidedContext) {
     g().earlyFor = q.atMs; c.silent(); return true;
   }
   /** What the search goes by. The same before and after a message: it said nothing new. */
-  const facts = (): string => { const { field, any, place, remoteOnly, excluded, languages, arabicOnly } = search(), { years, age, licence, minSalary } = g();
-    return JSON.stringify([field, any, place, remoteOnly, excluded, languages, arabicOnly, years, age, licence, minSalary, s().avoid]); };
-  let before = '';
+  const facts = (): string => { const { field, any, place, remoteOnly, excluded, languages, arabicOnly } = search(), { years, age, degree, licence, minSalary } = g();
+    return JSON.stringify([field, any, place, remoteOnly, excluded, languages, arabicOnly, years, age, degree, licence, minSalary, s().avoid]); };
+  let before: string | null = null;
   const nothingNew = (): boolean => facts() === before;
+  /** What they say of their own age and degree counts at every step (#182), whatever else the message says and before a model puts it in other words: «الأولى كويسة بس سني 17»
+   * became a bare «1». In the CV questions `take` hears the answers. */
+  function remember(text: string): void {
+    if (!begin() || !owns()) return;
+    before ??= facts();
+    const state = g(), { step, cv: data } = state;
+    if (c.entitled() || step === 'pay' || step === 'done' || grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return;
+    // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, the rest is their answer.
+    if (step === 'questions' || step === 'old_cv') { const told = hear.labelledAge(text); if (told !== null) cv().age = told; return; }
+    const lines = step === 'together' ? text.split('\n') : [text];
+    const age = lines.map(line => hear.saidAge(line) ?? (step === 'together' ? hear.listedAge(line, c.now) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
+    if (age != null) { state.age = age; if (data?.age !== undefined) data.age = age; }
+    if (degree != null) state.degree = degree;
+  }
+  const who = (): { age?: number; degree?: Degree } => { const { age, degree, cv: data } = g(); return { age: data?.age ?? age, degree }; };
+  /** An ad that turns this person away. Whoever paid keeps the job they paid to reach. */
+  const misfit = (jobs: readonly GuidedJob[]): boolean => !c.entitled() && jobs.some(({ ad }) => !personFits(ad, who()));
 
   // ── before the jobs ───────────────────────────────────────────────────────
-  interface Heard { field?: JobSearch['field']; place?: JobSearch['place']; years?: number; age?: number; licence?: NonNullable<GuidedState['licence']>; salary?: number;
+  interface Heard { field?: JobSearch['field']; place?: JobSearch['place']; years?: number; age?: number; degree?: Degree; licence?: NonNullable<GuidedState['licence']>; salary?: number;
     any?: true; home?: true; abroad?: true; closed?: string | null; out?: true }
   function listen(text: string): Heard {
     if (grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return {};
@@ -239,11 +261,12 @@ export function createGuided(c: GuidedContext) {
     if (choices.place && (!js.place || choices.place.governorate || choices.place.metro || !/(?:^| )(?:في|ف|داخل|جوه|جوا) مصر(?: (?!كلها)|$)/u.test(normalizeLoose(text)))) heard.place = choices.place;
     if (choices.abroad) heard.abroad = true;
     if (grammar.homeJob(text)) heard.home = true;
-    const licence = hear.saidLicence(text, one === 'licence'), salary = hear.saidSalary(text, one === 'salary'), age = hear.saidAge(text);
+    const licence = hear.saidLicence(text, one === 'licence'), salary = hear.saidSalary(text, one === 'salary'), age = hear.saidAge(text), degree = hear.saidDegree(text);
     const years = one === 'licence' || one === 'salary' ? null : hear.saidYears(text, one === 'years') ?? (g().years === undefined && (!one && g().step === 'ask' || g().step === 'confirm' && grammar.menuChoice(text) === null) ? hear.listedYears(text) : null);
     if (licence) heard.licence = licence;
     if (salary !== null) heard.salary = salary;
     if (age !== null) heard.age = age;
+    if (degree !== null) heard.degree = degree;
     if (years !== null) heard.years = years;
     if (!heard.field && hear.clinicDesk(text)) heard.field = { track: 'hr_admin', roleId: 'adm_reception' };
     const askedForWork = g().step === 'ask' && !js.field && !js.any || g().step === 'why' && one === 'work' || g().step === 'closed';
@@ -271,6 +294,7 @@ export function createGuided(c: GuidedContext) {
     st.jobSearch = js;
     if (h.years !== undefined) state.years = h.years;
     if (h.age !== undefined) state.age = h.age;
+    if (h.degree !== undefined) state.degree = h.degree;
     // «20 سنة», then «خبرة 20 سنة»: the first was no age either.
     if (state.age !== undefined && state.years !== undefined && state.age - state.years < 10) { if (h.age !== undefined && h.years === undefined) delete state.years; else delete state.age; }
     if (h.licence) state.licence = h.licence;
@@ -307,10 +331,10 @@ export function createGuided(c: GuidedContext) {
   // ── the list ──────────────────────────────────────────────────────────────
   const jobsText = (jobs: readonly GuidedJob[], far: boolean): string => say.jobsAr(jobs, far ? { work: workAr(), where: whereAr() ?? 'في مكانك' } : null, f());
   async function find(): Promise<{ jobs: GuidedJob[]; far: boolean; query: JobSearch } | null> {
-    const query = c.searchQuery(search()), { seen, years, age, licence, minSalary } = g();
+    const query = c.searchQuery(search()), { seen, years, licence, minSalary } = g(), { age, degree } = who();
     if (!query) return null;
     const items = await c.service('suggestJobs', () => c.services.suggestJobs?.(query, null, { exclude: seen ?? [], ...(years !== undefined ? { years } : {}),
-      ...(age !== undefined ? { age } : {}), ...(licence ? { licence } : {}), ...(minSalary ? { minSalary } : {}) }) ?? null, null);
+      ...(age !== undefined ? { age } : {}), ...(degree !== undefined ? { degree } : {}), ...(licence ? { licence } : {}), ...(minSalary ? { minSalary } : {}) }) ?? null, null);
     if (g().near && items?.[0]?.elsewhere) return { query, far: false, jobs: [] };
     return items && { query, far: !!items[0]?.elsewhere, jobs: items.flatMap(({ found, titleAr, employerAr, placeAr: at, onlyFor }) => found
       ? [{ ...found, titleAr, employerAr, placeAr: at, ...(onlyFor ? { onlyFor } : {}) }] : []) };
@@ -324,6 +348,8 @@ export function createGuided(c: GuidedContext) {
     c.event('jobs_listed', { field: query.any ? 'any' : query.field.track, count: jobs.length, remote: !!query.remoteOnly, elsewhere: far, guided: true });
     if (!jobs.length) {
       delete g().jobs; next('none');
+      // Under 18 almost every ad is for somebody older: said, so «مفيش إعلان» is not a riddle.
+      if (!lead && (who().age ?? 18) < 18) lead = say.ageAppliedAr;
       ask([lead, say.noneAr(query.any ? 'شغل' : workAr(), whereAr(), !!g().seen?.length, f())].filter(Boolean).join('\n\n')); return;
     }
     show(jobs, far, lead);
@@ -335,9 +361,27 @@ export function createGuided(c: GuidedContext) {
     c.go('job_search'); next('jobs');
     ask([lead, jobsText(jobs, far)].filter(Boolean).join('\n\n'));
   }
+  /** «الأولى مناسبة بس السن 42», the ad: up to 30. The ads that turn them away go, the others on their screen may come back; the search itself leaves out what does not take
+   * them, so nothing is marked as seen for it: an age they correct brings it back. */
+  async function refit(also = ''): Promise<void> {
+    const { jobs = [], seen, chosen } = g(), all = chosen ? [...jobs, chosen] : jobs, { age } = who(), listed = new Set(all.map(job => job.vacancyId));
+    const lead = [all.some(({ ad }) => !personFits(ad, { age })) ? say.ageAppliedAr : 'تمام.', also].filter(Boolean).join('\n\n');
+    if (chosen && misfit([chosen])) delete g().chosen;
+    s().awaiting = null; s().offerQuestion = null;
+    g().seen = seen?.filter(id => !listed.has(id)); await advance(lead, true);
+  }
+  /** Nobody pays for a job whose own ad turns them away. Not for somebody who has the account on their screen or paid already. */
+  async function turnedAway(): Promise<boolean> {
+    const { chosen, step } = g();
+    if (!chosen || step === 'pay' || !misfit([chosen])) return false;
+    await refit(); return true;
+  }
   async function choose(job: GuidedJob): Promise<void> {
     const st = s(), state = g();
+    if (misfit([job])) { await refit(); return; }
     c.forgetTerms(); state.chosen = job;
+    // The offer below names the week: a month picked for the job before it would ask for another sum.
+    if (st.payment && !st.payment.awaitingReceipt) st.payment = null;
     st.wantedField = { track: job.track, roleId: job.roleId };
     st.preview = { status: 'shown', atMs: c.now, vacancyIds: (state.jobs ?? [job]).map(one => one.vacancyId) };
     st.offerQuestion = null; st.awaiting = null; c.go('paywall'); next('offer');
@@ -364,16 +408,20 @@ export function createGuided(c: GuidedContext) {
     if (h.closed !== undefined && !h.field) { toClosed(h.closed); return true; }
     if (h.abroad && !h.place) { ask(`بدوّر في مصر بس.\n\n${prompt()}`); return true; }
     if (h.place && samePlace(h.place) && g().farther && !h.field && g().step !== 'ask') g().near = true;
-    const late = unseen(), wrongAge = h.age !== undefined && !!g().jobs?.some(({ ad }) => ad.ageMin !== undefined && h.age! < ad.ageMin || ad.ageMax !== undefined && h.age! > ad.ageMax);
-    if (!heardWork(h) && !wrongAge) {
-      if (h.age === undefined && h.years === undefined) return false;
-      apply(h, text); s().unknownCount = 0; ask(`${await askedAr(text) ?? 'تمام.'}\n\n${prompt()}`); return true;
+    const late = unseen(), wrong = misfit(g().jobs ?? []);
+    if (!heardWork(h) && !wrong) {
+      if (h.age === undefined && h.years === undefined && h.degree === undefined) return false;
+      apply(h, text); s().unknownCount = 0;
+      // Nothing was found for the age they gave first: another one is another search.
+      if (g().step === 'none' && !nothingNew()) { await advance('', true); return true; }
+      ask(`${await askedAr(text) ?? 'تمام.'}\n\n${prompt()}`); return true;
     }
     apply(h, text); s().unknownCount = 0;
     if (late && nothingNew() && early()) return true;
     // The list they never saw gives way to the new one, and its jobs may be in it.
     if (late && g().step === 'jobs') { const lost = new Set(g().jobs?.map(job => job.vacancyId)); g().seen = g().seen?.filter(id => !lost.has(id)); }
-    await advance(wrongAge && !heardWork(h) ? say.ageAppliedAr : noHousing(text), true); return true;
+    if (wrong) await refit(noHousing(text)); else await advance(noHousing(text), true);
+    return true;
   }
   /** The fixed answer to what people ask before they agree (no model may read it yet). A field, a place or a pay in the same words is a search. */
   async function askedAr(text: string): Promise<string | null> {
@@ -383,12 +431,18 @@ export function createGuided(c: GuidedContext) {
     if (kind && !heardWork(listen(text))) return say.askedAr(kind, ['in_parts', 'refund', 'few_jobs'].includes(kind) ? await c.offerTerms() : null, !!g().chosen, f());
     return early === 'age' && (hear.isQuestion(text) || /ينفع/u.test(text)) ? copy.EARLY_ANSWERS.age : null;
   }
+  /** «عايز شغل في الجيزة بمرتب كام» under a list from Cairo is a search, no question about the list. */
+  const newWish = (text: string): boolean => { if (!hear.wishesForWork(text)) return false; const { field, place } = listen(text), js = search();
+    return !!place && !samePlace(place) || !!field && (field.track !== js.field?.track || field.roleId !== js.field?.roleId) && hear.pickedJob(text.replace(/[?؟]/gu, ' '), g().jobs ?? []) === null; };
   function aboutAds(text: string): string | null {
     const kind = hear.adQuestion(text), { jobs = [], chosen, step } = g();
-    if (!kind) return null;
+    if (!kind || newWish(text)) return null;
     if (kind === 'contact') return say.howToApplyAr(f());
     if (kind === 'payer') return null;
-    const one = hear.pickedJob(text.replace(/[?؟]/gu, ' '), jobs), about = step === 'offer' && chosen ? [chosen] : one && one !== 'many' ? [jobs[one.at]] : jobs;
+    const one = hear.pickedJob(text.replace(/[?؟]/gu, ' '), jobs), named = one && one !== 'many' ? one : null;
+    const about = step === 'offer' && chosen && (!named || named.named) ? [chosen] : named ? [jobs[named.at]] : jobs;
+    // «ممكن رقم واحد اعرف المكان فين بالظبط والتفاصيل»: all of it.
+    if (named && /تفاصيل/u.test(text)) return say.jobBlockAr(jobs[named.at], named.at, jobs.length === 1);
     return about.length ? say.adAnswerAr(kind, about) : null;
   }
 
@@ -532,6 +586,7 @@ export function createGuided(c: GuidedContext) {
     while (lines.length) {
       const one = g().ask ?? 'name', retried = !!g().retried, got = await take(one, lines, retried);
       if (got === 'again') {
+        if (await turnedAway()) return;
         const text = (say.againAr[one] ?? (() => question()))(f());
         // Twice the same hint, then a person.
         if (retried) { s().unknownCount = misses; asked.add(text); await c.unknown(text, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return; }
@@ -541,8 +596,12 @@ export function createGuided(c: GuidedContext) {
       const after = following(one, !!got.added);
       if (!after) { await complete(); return; }
       g().before = one; g().ask = after; g().at = after;
+      const studied = one === 'education' ? hear.saidDegree(cv().education ?? '', true) : null;
+      if (studied !== null) g().degree = studied;
       lines = got.left;
     }
+    // Before the money: the job they chose turns them away. Another one, and the questions go on from here.
+    if (await turnedAway()) return;
     ask([lead, question()].filter(Boolean).join('\n'));
   }
   /** What they typed while the next question was still on its way belongs to the one before it. */
@@ -594,6 +653,7 @@ export function createGuided(c: GuidedContext) {
 
   // ── the payment and after it ──────────────────────────────────────────────
   async function toPay(done = true): Promise<void> {
+    if (await turnedAway()) return;
     const st = s(), plan = st.payment?.plan ?? 'trial'; next('pay'); c.go('paywall'); st.awaiting = null; st.offerQuestion = null;
     const terms = await c.offerTerms(), ways = await c.waysToPay(), number = ways && sharedNumber(ways.methods);
     const text = terms && number ? say.payAr(terms, plan, number, ways.methods.length > 2, f()) : null;
@@ -670,14 +730,20 @@ export function createGuided(c: GuidedContext) {
     if (m.kind !== 'text') return media(m);
     const text = m.text.trim();
     if (!text) return false;
+    remember(text);
     if (['new', 'routing'].includes(s().stage) && !g().greeted) return opening(text);
     return hearText(text);
   }
   async function hearText(text: string): Promise<boolean> {
-    before = facts();
+    before ??= facts();
     const state = g(), choice = grammar.menuChoice(text) ?? hear.saidNumber(text), yes = grammar.yesNo(text) === 'yes' || grammar.isAcknowledgement(text);
     const done = (): true => { s().unknownCount = 0; return true; };
     if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text) && !(state.step === 'method' && grammar.agreesButNotToSharing(text) === 'no')) return false;
+    // «انا عندي 45 سنة ينفع؟» about a job for people up to 35: no «السن مش شرط», and no price for it.
+    if (state.chosen && ['offer', 'plans', 'method', 'together'].includes(state.step) && s().stage !== 'refused' && misfit([state.chosen])) {
+      if (state.step === 'together') cv().notes = [...cv().notes ?? [], text.slice(0, 2000)].slice(-12); else apply(listen(text), text);
+      await refit(); return done();
+    }
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
     if (!['method', 'questions', 'together', 'old_cv'].includes(state.step) && !grammar.saysOnlyCv(text)) {
       const offered = ['offer', 'plans'].includes(state.step), refuses = hear.withoutCv(text) && !grammar.lacksCv(text);
@@ -685,7 +751,8 @@ export function createGuided(c: GuidedContext) {
       const intent = grammar.routingIntent(text);
       if ((intent === 'cv' || intent === 'linkedin') && !refuses && !offered) { await order(intent); return true; }
       // Their age or years in the question go to the search first (`searchAgain`).
-      const h = listen(text), told = h.age === undefined && h.years === undefined || offered ? await askedAr(text) : null;
+      const h = listen(text);
+      const told = h.age === undefined && h.years === undefined || offered ? await askedAr(text) : null;
       if (told) { ask(`${told}\n\n${prompt()}`); return done(); }
       // Before the offer nobody asked them for money.
       const held = grammar.holdsBack(text);
@@ -700,7 +767,7 @@ export function createGuided(c: GuidedContext) {
         const h = listen(text);
         if (h.abroad && !h.place) { ask(`بدوّر في مصر بس.\n\n${prompt()}`); return done(); }
         if (h.closed !== undefined && !h.field) { apply({ ...h, closed: undefined }, text); toClosed(h.closed); return true; }
-        if (!heardWork(h) && h.years === undefined && h.age === undefined) {
+        if (!heardWork(h) && h.years === undefined && h.age === undefined && (h.degree === undefined || nothingNew())) {
           if (choice !== null && early()) return true;
           if (hear.notSearched(text)) { ask(`${say.notSearchedAr(false)}\n\n${prompt()}`); return done(); }
           if (choice === null && (grammar.isAcknowledgement(text) || grammar.isCourtesy(text) || grammar.isGreeting(text))) return false;
@@ -729,7 +796,7 @@ export function createGuided(c: GuidedContext) {
         next('ask', 'work'); ask(say.askOtherWorkAr(f())); return done();
       }
       case 'confirm': {
-        const h = listen(text), changes = heardWork(h) || h.years !== undefined;
+        const h = listen(text), changes = heardWork(h) || h.years !== undefined || (h.age !== undefined || h.degree !== undefined) && !nothingNew();
         if (h.closed !== undefined && !h.field && !yes) { toClosed(h.closed); return true; }
         if (changes && choice === null) {
           const late = unseen(); apply(h, text);
@@ -745,10 +812,13 @@ export function createGuided(c: GuidedContext) {
       case 'jobs': {
         if (hear.asksToWatch(text)) { watch(); return done(); }
         if (hear.paysTooLittle(text) && !heardWork(listen(text))) { next('why', 'salary'); ask(prompt()!); return done(); }
-        const jobs = state.jobs ?? [], answerAr = aboutAds(text);
+        const jobs = state.jobs ?? [], pick = picked(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
+        // «سني 17 وعايز رقم 2»: the second takes them, so what the first asks for does not matter.
+        if (misfit(jobs) && !(pick && pick !== 'many' && !misfit([jobs[pick.at]]) && hear.choosesJob(text))) return searchAgain(text);
+        const answerAr = aboutAds(text);
         if (hear.adQuestion(text) === 'payer') { ask(`${say.paysWhomAr(await c.offerTerms(), f())}\n\n${prompt()}`); return done(); }
         if (answerAr) { ask(`${answerAr}\n\n${prompt()}`); return done(); }
-        const pick = picked(text, jobs), no = hear.wantsNone(text) || grammar.yesNo(text) === 'no';
+        if (pick && pick !== 'many' && !pick.digit && asksOnly(text)) { const block = adBlock(text, jobs, pick.at); if (!block) return false; ask(`${block}\n\n${prompt()}`); return done(); }
         if (unseen() && (pick || no || yes || choice !== null)) {
           if (heardWork(listen(text))) return searchAgain(text);
           if (early()) return true;
@@ -845,6 +915,7 @@ export function createGuided(c: GuidedContext) {
       await toMethod(); return done();
     }
     const pick = picked(text, jobs);
+    if (pick && pick !== 'many' && !pick.digit && asksOnly(text)) { const block = adBlock(text, jobs, pick.at); if (!block) return false; ask(`${block}\n\n${prompt()}`); return done(); }
     if (pick && pick !== 'many') {
       // The job they chose, said again before the offer reached them.
       if ((pick.digit || pick.at === at) && early()) return true;
@@ -943,7 +1014,7 @@ export function createGuided(c: GuidedContext) {
     return true;
   }
   /** The words of a voice note. */
-  const heard = async (text: string): Promise<boolean> => owns() && !!text.trim() && hearText(text.trim());
+  const heard = async (text: string): Promise<boolean> => { if (!owns() || !text.trim()) return false; remember(text.trim()); return hearText(text.trim()); };
   /** Nobody understood it. */
   async function otherwise(m: InboundMessage): Promise<boolean> {
     if (!owns()) return false;
@@ -996,7 +1067,8 @@ export function createGuided(c: GuidedContext) {
     c.go('job_search'); ask([hello(), line, say.askAr(missing(), f())].join('\n\n')); remindGreeting();
   }
   /** The post itself answers this one. */
-  const adsAnswer = (text: string): boolean => text.split(/\s+/u).length <= 12 && (hear.adQuestion(text) === 'payer' || aboutAds(text) !== null);
+  const adsAnswer = (text: string): boolean => text.split(/\s+/u).length <= 12 && (hear.adQuestion(text) === 'payer' || aboutAds(text) !== null
+    || (hear.saidAge(text) !== null || hear.saidDegree(text) !== null) && misfit(g().step === 'jobs' ? g().jobs ?? [] : g().chosen ? [g().chosen!] : []));
   /** The owner's own message opened another field for them: their next words belong to the search. */
   const reopen = (): void => { if (owns()) next('ask'); };
   const priceAr = (terms: OfferTerms): string => say.priceAr(terms, f());
@@ -1004,7 +1076,7 @@ export function createGuided(c: GuidedContext) {
   /** They choose from the list after «إيه اللي مش مناسب؟». */
   const backToJobs = (): void => { if (g().jobs?.length) { c.go('job_search'); next('jobs'); } };
 
-  return { hello, under, backToJobs, adsAnswer, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
+  return { hello, under, backToJobs, adsAnswer, remember, begin, active, owns, prompt, again, stamp, openAsk, turn, heard, otherwise, consented, readRefused, ready, wantsToPay, paying, activated, approved, nudge, reopen, priceAr };
 }
 export type Guided = ReturnType<typeof createGuided>;
 

@@ -1,7 +1,7 @@
 /** What an ad says about itself, and the duties Sanad may write (#171): read by rules, and missing whenever it is not clearly there. Invented ads. */
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { licenceFits, readJobAd } from '../sanad/funnel/ad-details';
+import { licenceFits, personFits, readJobAd } from '../sanad/funnel/ad-details';
 import { usableDuties } from '../sanad/funnel/duties';
 
 const ad = (...lines: string[]) => readJobAd(lines.join('\n'));
@@ -26,6 +26,11 @@ assert.ok(licenceFits('first', { licence: 'third' })); assert.ok(!licenceFits('p
 
 // The address, and the date only when the source states one. Nothing with a number to call is ever repeated.
 assert.equal(ad('العنوان: شارع النصر، مدينة نصر').addressAr, 'شارع النصر، مدينة نصر'); assert.equal(ad('المكان: Remote').addressAr, undefined);
+// #182: the ad's own age and degree against the customer's. What the ad does not say hides nothing, except from somebody under 18.
+for (const [one, who, fits] of [[{ ageMax: 30 }, { age: 42 }, false], [{ ageMin: 21, ageMax: 50 }, { age: 42 }, true], [{ ageMin: 21 }, { age: 19 }, false], [{}, { age: 42 }, true], [{}, {}, true], [{ ageMax: 30 }, {}, true],
+  [{}, { age: 15 }, false], [{ ageMax: 30 }, { age: 17 }, false], [{ ageMin: 16 }, { age: 17 }, true], [{ ageMin: 18 }, { age: 17 }, false], [{}, { age: 18 }, true],
+  [{ degreeAr: 'بكالوريوس' }, { degree: 2 }, false], [{ degreeAr: 'عالي أو متوسط' }, { degree: 2 }, true], [{ degreeAr: 'متوسط على الأقل' }, { degree: 1 }, false], [{ degreeAr: 'متوسط على الأقل' }, { degree: 4 }, true], [{ degreeAr: 'مش شرط' }, { degree: 0 }, true], [{ degreeAr: 'عالي' }, { degree: null }, true]] as const)
+  assert.equal(personFits(one, who), fits, JSON.stringify([one, who]));
 assert.deepEqual(readJobAd(null), {}); assert.deepEqual(readJobAd('', 5), { deadlineMs: 5 });
 
 // Ordinary duties may be new, a fact may not.

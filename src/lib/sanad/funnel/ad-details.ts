@@ -126,6 +126,17 @@ function readLicence(text: string): Licence | undefined {
 }
 export const licenceFits = (has: Licence, ad: Pick<JobAd, 'licence'>): boolean => !ad.licence || LICENCES.indexOf(has) >= LICENCES.indexOf(ad.licence);
 
+/** What they studied: 0 nothing, 1 up to prep school, 2 a diploma or secondary school, 3 two years after it, 4 a university. */
+export type Degree = 0 | 1 | 2 | 3 | 4;
+const DEGREE_OF: Readonly<Record<string, Degree>> = { 'مش شرط': 0, 'يقرا ويكتب': 0, 'ابتدائية': 1, 'إعدادية': 1, 'متوسط': 2, 'فوق المتوسط': 3, 'عالي': 4, 'بكالوريوس': 4 };
+/** «عالي أو متوسط» takes a diploma. */
+const degreeNeeded = (ad: Pick<JobAd, 'degreeAr'>): Degree => Math.min(...(ad.degreeAr ?? 'مش شرط').replace(/ على الأقل$/u, '').split(' أو ').map(one => DEGREE_OF[one] ?? 0)) as Degree;
+/** The ad's own age and degree against the customer's. Not in the ad = no reason to hide it, except for somebody under 18: only an ad that says it takes them. */
+export function personFits(ad: Pick<JobAd, 'ageMin' | 'ageMax' | 'degreeAr'>, { age, degree }: { age?: number | null; degree?: Degree | null }): boolean {
+  if (age != null && (ad.ageMin !== undefined && age < ad.ageMin || ad.ageMax !== undefined && age > ad.ageMax || age < 18 && ad.ageMin === undefined)) return false;
+  return degree == null || degree >= degreeNeeded(ad);
+}
+
 /** The street and the town. An address that is only the company's office, next to a stated workplace, is left out. */
 function readAddress(lines: readonly string[]): string | undefined {
   const stated = lines.find(line => /(?:مواقع|موقع|أماكن|اماكن|مكان|مقر) العمل\s*:?/u.test(line));

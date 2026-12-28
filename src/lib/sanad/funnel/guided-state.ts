@@ -5,13 +5,13 @@
  */
 import type { MilitaryStatus } from '../match/types';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
-import type { JobAd, Licence } from './ad-details';
+import type { Degree, JobAd, Licence } from './ad-details';
 import type { QuestionDispatch } from './types';
 
 export type ChatStyle = 'guided' | 'classic';
 
 /** What a list may use besides the field and the place, and which ads were already shown. */
-export interface JobGuide { exclude?: string[]; years?: number | null; age?: number | null; licence?: Licence | null; minSalary?: number | null }
+export interface JobGuide { exclude?: string[]; years?: number | null; age?: number | null; degree?: Degree | null; licence?: Licence | null; minSalary?: number | null }
 /** The ad behind a listed job, for the questions asked about it and for the job they choose. */
 export interface FoundJob { vacancyId: string; track: SanadTrack; roleId: SanadRoleId | null; ad: JobAd }
 
@@ -62,6 +62,8 @@ export interface GuidedState {
   retried?: true;
   years?: number;
   age?: number;
+  /** Only what they said for sure: «دبلوم», «بكالوريوس», «معنديش شهادة». */
+  degree?: Degree;
   licence?: Licence;
   minSalary?: number;
   /** The name of a field Sanad does not search, in their own words. */
