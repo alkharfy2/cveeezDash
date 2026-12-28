@@ -139,6 +139,19 @@ async function main() {
     assert.equal(subjectHold.status, 'needs_review'); assert(subjectHold.reasons.includes('subject_unresolved'), 'F3-unresolved-subject-hold');
     await seed('kit-unverified', { channel: 'kit' });
     assert.equal((await prepare('kit-unverified', { buildBrief: async () => ({ ...brief, flags: ['field_not_verbatim'] }) })).status, 'ready', 'F1-kit-does-not-use-requested-fields');
+    // #183: a CV approved without a name still gets its kit; an email signs with one, so it waits.
+    const nameless = structuredClone(master), nameId = nameless.sections.name;
+    nameless.sections.name = null; nameless.clauses = nameless.clauses.filter(c => c.id !== nameId); finishMaster(nameless);
+    for (const channel of ['kit', 'email'] as const) {
+      const id = `nameless-${channel}`, conv = await seed(id, { channel });
+      assert((await saveMasterVersion(db, id, conv.subjectId, { ...nameless, version: 2 }, { expectedVersion: 1, nowMs, origin: 'customer_edit' })).ok);
+      const saved = (await readMaster(db, id))!.current;
+      await db.doc(`sanad_cv_masters/${id}`).update({ status: 'approved', approval: { version: saved.version, hash: saved.hash, atMs: nowMs, inboundId: 'approval' } });
+      const got = await prepare(id);
+      assert.equal(got.status, channel === 'kit' ? 'ready' : 'blocked', `${id}: ${got.reasons.join()}`);
+      if (channel === 'kit') { assert(got.kit?.cover.text); assert(got.cv?.fileId); assert(got.validation?.ok); }
+      else assert(got.reasons.includes('no_name'));
+    }
     await seed('answer-approval');
     const awaitingAnswer = await prepare('answer-approval', { buildBrief: async () => salary });
     await db.doc(`${SANAD_TAILORED_COLLECTION}/answer-approval_app`).update({ approval: { contentHash: awaitingAnswer.contentHash, atMs: nowMs, by: 'customer' } });

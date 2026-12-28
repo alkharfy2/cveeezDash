@@ -31,7 +31,9 @@ export function kitCaptionAr(kit: { title: string; employerLabel: string; applyU
 /** The application orchestrator catches all composition errors and fails closed. */
 export function composeKit(input: CompositionInput): { cover: ComposedText } {
   const p = compositionParts(input);
-  if (!p.name) throw new Error('Kit name unavailable in target language');
+  // A CV approved without a name still gets its kit: the cover closes without one (#183).
+  // A name that exists but cannot be written in this language still stops here.
+  if (!p.name && input.selection.sections.name) throw new Error('Kit name unavailable in target language');
   const coverFor = (skills: boolean) => composed([template(`greeting.${p.lang}`), ...p.application, ...p.identity,
     ...(skills ? p.skills : []), template(`attached.${p.lang}`), ...p.closing]);
   let cover = coverFor(true);
