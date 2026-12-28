@@ -321,7 +321,14 @@ export function planTurn(reading: Reading, at: Spot, text: string): Plan {
     // falls through: the open question is about the jobs themselves
     // «معايا رخصة خاصة وبقالي ٨ سنين» picks the first licence, and the number alone would lose the eight years.
     // «الأول» (المكان) came back with the years of their file and searched the same far jobs again (Dec 26): a number alone carries no details.
-    case 'pick': return at.step === 'search' && details && (normalizeLoose(text).trim().split(' ').length > 3 || hear.saidYears(text) !== null) ? search() : at.listed && r.asks ? answer : at.step === 'consent' || !r.pick || r.pick > at.picks ? r.asks ? answer : own : words(String(r.pick), r.asks);
+    case 'pick':
+      if (at.guided && (at.step === 'jobs' || at.step === 'offer' && !!r.pick && r.pick <= at.picks)) {
+        // «الثلاثه كويسين» is not the third; «دي مهنية، أنا معايا رخصة خاصة» and «دي بعيدة عليا» turn the job down (Dec 26-28).
+        if (hear.likesAll(text) || hear.wishesForWork(text) || hear.saidLicence(text) !== null && !hear.choosesJob(text) || hear.tooFar(text)) return own;
+        // «رقم 2 فين؟», «أنهي فيهم له مواصلات؟»: the question is answered, and the choice stays open.
+        if (hear.asksAboutJob(text) || r.asks && !hear.choosesJob(text)) return answer;
+      }
+      return at.step === 'search' && details && (normalizeLoose(text).trim().split(' ').length > 3 || hear.saidYears(text) !== null) ? search() : at.listed && r.asks ? answer : at.step === 'consent' || !r.pick || r.pick > at.picks ? r.asks ? answer : own : words(String(r.pick), r.asks);
     // Nobody agrees for them: their own yes and the model's reading of it, together. «اه ماشي حللوا» got the consent question again.
     case 'yes': return at.step === 'consent' ? !wants && !r.asks && grammar.ownYes(text) ? words(COMMAND.agreed) : NOT_TO_COMPANIES.test(normalizeLoose(text)) ? words(COMMAND.unshared) : own : at.fresh ? own : words(COMMAND.yes);
     case 'goodbye': return at.step === 'consent' || at.fresh ? own : words(COMMAND.goodbye);

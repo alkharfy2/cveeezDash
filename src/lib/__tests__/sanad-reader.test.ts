@@ -129,7 +129,18 @@ function plans() {
   // «معايا رخصة خاصة وبقالي ٨ سنين» under «رخصتك خاصة ولا مهنية؟»: the eight years are not lost.
   for (const text of ['معايا رخصة خاصة وبقالي ٨ سنين', 'خاصة ٨ سنين']) has(words({ act: 'pick', pick: 1, licence: 'private', years: 8 }, spot('search', { picks: 4 }), text), 'خبرة 8 سنين', 'رخصة خاصة'); assert.equal(words({ act: 'pick', pick: 1, job: 'drv_driver' }, spot('search', { picks: 4 })), '1');
   // «المكاتب دي مرتبها كام» under «إيه اللي مش مناسب؟ 2 المرتب» asks; it rejects nothing.
-  assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('search', { picks: 3, listed: 3 })), 'answer'); assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('jobs', { picks: 3 })), '2');
+  assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('search', { picks: 3, listed: 3 })), 'answer'); assert.equal(words({ act: 'pick', pick: 2, asks: true }, spot('jobs', { picks: 3 })), 'answer', 'nor does it choose one');
+  // #181: 11 of 48 «choices» were questions or a no (Dec 25-28), and each of them got the price.
+  for (const step of ['jobs', 'offer'] as const) for (const asks of [false, true]) {
+    for (const text of ['رقم 2 فين في الجيزه', 'يعنى ايه مودريتور', 'أنهى منهم له مواصلات ذهاب وعوده', 'رقم 2 هي الوظيفه ايه', 'هو في انهي حته', 'عايز اعرف تفاصيل رقم 2'])
+      assert.equal(words({ act: 'pick', pick: 2, asks }, spot(step, { picks: 3 }), text), 'answer', text);
+    for (const text of ['الثلاثه كويسين', 'دي مهنيه انا معيه رخصه قياده خاصه', 'العشر من رمضان بالنسبه لي بعيده اقرب مكان لي يا اما محافظه الفيوم'])
+      assert.equal(words({ act: 'pick', pick: 2, asks }, spot(step, { picks: 3 }), text), 'own', text);
+    assert.equal(words({ act: 'pick', pick: 2, asks }, spot(step, { picks: 3 }), 'وظيفه في الشيخ زايد لو سمحت'), 'own', 'a new wish');
+    assert.equal(words({ act: 'pick', pick: 2, asks }, spot('offer', { guided: false, picks: 2 }), 'التانية بكام'), '2', 'the classic offer has two plans, and nothing changes there');
+    for (const text of ['عايز التانية بس المرتب كام؟', 'أنا هقدم على رقم 2', 'التانيه كويسه', '2'])
+      assert.equal(words({ act: 'pick', pick: 2, asks }, spot(step, { picks: 3 }), text), '2', text);
+  }
   // «خليها بتاعة المكاتب» under «إيه اللي مش مناسب؟» is a job, not the second reason.
   const taken = planTurn(reading({ act: 'take', pick: 2 }), spot('search', { picks: 3, listed: 3 }), 'خليها بتاعة المكاتب'); assert.ok(taken.do === 'words' && taken.text === '2' && taken.back);
   // The reason goes with the no, from their own words or from the model.

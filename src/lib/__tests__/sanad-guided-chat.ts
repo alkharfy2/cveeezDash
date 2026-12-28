@@ -5,6 +5,8 @@ import { cairoAt } from '../sanad/alloc/config';
 import * as copy from '../sanad/funnel/copy';
 import type { ExtractedProfile, FunnelInput, FunnelServices, FunnelState, InboundKind, JobSuggestion, StepResult } from '../sanad/funnel/types';
 import type { PaymentMethod } from '../sanad/plans/types';
+import { personFits } from '../sanad/funnel/ad-details';
+import type { JobGuide } from '../sanad/funnel/guided-state';
 import type { Reading, ReaderInput } from '../sanad/funnel/reader';
 import type { SalesAnswer } from '../sanad/funnel/sales-answer';
 
@@ -33,7 +35,8 @@ export function chat(config: ChatConfig = {}, startMs = cairoAt('2026-12-27', '1
   const services = {
     paymentMethods: async () => ({ methods: METHODS, priceAr: '250 جنيه' }),
     offerTerms: async (track: unknown) => { note('offerTerms', track); return config.terms === undefined ? TERMS : config.terms; },
-    suggestJobs: async (...args: unknown[]) => { note('suggestJobs', ...args); return lists.length ? lists.shift()! : [job(1), job(2), job(3)]; },
+    suggestJobs: async (...args: unknown[]) => { note('suggestJobs', ...args); const found = lists.length ? lists.shift()! : [job(1), job(2), job(3)], guide = args[2] as JobGuide | undefined;
+      return found && guide ? found.filter(({ found: one }) => !one || personFits(one.ad, guide)) : found; }, // as the real search does
     customerPhone: async () => config.phone === undefined ? '01000000001' : config.phone,
     writeDuties: async (...args: unknown[]) => { note('writeDuties', ...args); return config.duties === undefined ? ['استقبال العملاء', 'ترتيب الأوراق', 'الرد على التليفون'] : config.duties; },
     applyRoute: async () => ({ url: 'https://example.test/apply', email: null }),
