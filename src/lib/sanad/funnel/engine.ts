@@ -8,7 +8,7 @@ import { ANY_FIELD, anyWork, asksForWork, asksWhatIsAvailable, ENTRY_TRACKS, exp
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, saidGender, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import { createGuided } from './guided';
-import { asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames, saidAge, wasYears } from './guided-hear';
+import { ageNow, asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames, wasYears } from './guided-hear';
 import { forWomanAr, notSearchedAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
@@ -597,7 +597,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
     const account = !!s.payment?.screenshotAsked || paying() && !s.payment?.choosing;
     if (entitled() || account || !text.trim()) return false;
     const post = grammar.looksLikeJobPost(text) && !grammar.seeksWork(text), own = guided.begin() && guided.owns();
-    if (own) guided.remember(text); else { const age = post ? null : saidAge(text); if (age !== null) s.toldAge = age; else if ((s.toldAge ?? 18) < 18 && wasYears(text, s.toldAge!)) delete s.toldAge; }
+    if (own) guided.remember(text); else { const age = post ? null : ageNow(text, s.toldAge); if (age !== null) s.toldAge = age; else if ((s.toldAge ?? 18) < 18 && wasYears(text, s.toldAge!)) delete s.toldAge; }
     if (own ? !guided.minor() : (s.toldAge ?? 18) >= 18) return false;
     if (post || grammar.humanHandoffRequest(text) || grammar.complaintRequest(text) || grammar.paidUs(text) || grammar.paymentClaim(text) || grammar.refundOrCancel(text)) return false;
     // Their data, who we are, a bot or not: the answer as always, with the line under it. The fixed answers of the offer name the price.
@@ -2915,7 +2915,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   if (m.kind === 'text' && aiOff(m.text)) return finish();
   if (m.kind === 'text' && await underAge(m.text)) return finish();
   // «سني 17» under a picture counts from the next message on; the picture itself is taken as always.
-  if (m.kind !== 'text' && !entitled() && m.text.trim()) { const age = saidAge(m.text); if (age !== null) s.toldAge = age; }
+  if (m.kind !== 'text' && !entitled() && m.text.trim()) { const age = ageNow(m.text, s.toldAge); if (age !== null) s.toldAge = age; }
   if (await readIt()) return finish();
   if (await guided.turn(m)) { interested(); return finish(); }
   if (m.kind === 'text' && (dropsEarlyAnswer(m.text) || await interceptPayment(m.text))) return finish();

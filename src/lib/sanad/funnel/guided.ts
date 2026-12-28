@@ -240,11 +240,11 @@ export function createGuided(c: GuidedContext) {
     if (minor() && hear.wasYears(text, s().toldAge ?? who().age!)) { delete s().toldAge; delete state.age; if (data) delete data.age; }
     // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, or what they say when it is the question. The rest is their answer.
     if (step === 'questions' || step === 'old_cv') {
-      const told = hear.labelledAge(text), here = told ?? (step === 'old_cv' ? hear.saidAge(text) : state.ask === 'age' ? hear.saidAge(text) ?? hear.youngFirst(text) : null);
+      const told = hear.labelledAge(text), here = told ?? hear.myAge(text) ?? (state.ask === 'age' && step === 'questions' ? hear.youngFirst(text) : null);
       if (here !== null) s().toldAge = here; if (told !== null) cv().age = told; return;
     }
     const lines = step === 'together' ? text.split('\n') : [text];
-    const age = lines.map(line => hear.saidAge(line) ?? (step === 'together' ? hear.listedAge(line, c.now) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
+    const was = s().toldAge ?? who().age, age = lines.map(line => hear.ageNow(line, was) ?? (step === 'together' ? hear.listedAge(line, c.now) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
     if (age != null) { s().toldAge = state.age = age; if (data?.age !== undefined) data.age = age; }
     if (degree != null) state.degree = degree;
   }
@@ -623,9 +623,12 @@ export function createGuided(c: GuidedContext) {
     if (await turnedAway()) return;
     ask([lead, question()].filter(Boolean).join('\n'));
   }
-  /** «17», then where they live and what they studied under it: the other answers are taken first, for the day they say another age. */
+  /** Several answers in one message with «17» among them: the others are taken first, for the day they say another age. */
   async function stopMinor(text: string): Promise<void> {
-    if (g().step === 'questions' && g().ask === 'age' && text.includes('\n') && !aside(text)) await answer(text); else tooYoung(text);
+    const { step, ask: one = 'name' } = g(), lines = text.split('\n').filter(line => line.trim());
+    if (step !== 'questions' || lines.length < 2 || aside(text)) { tooYoung(text); return; }
+    const rest = ['name', 'age'].includes(one) ? lines : lines.filter(line => hear.labelledAge(line) === null && hear.myAge(line) === null);
+    if (rest.length) await answer(rest.join('\n')); else tooYoung(text);
   }
   /** What they typed while the next question was still on its way belongs to the one before it. */
   function addToLast(text: string): boolean {
