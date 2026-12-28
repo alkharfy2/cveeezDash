@@ -234,15 +234,17 @@ export function createGuided(c: GuidedContext) {
     if (!begin() || !owns()) return;
     before ??= facts();
     const state = g(), { step, cv: data } = state;
-    if (['questions', 'old_cv', 'pay', 'done'].includes(step) || grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return;
+    if (c.entitled() || step === 'pay' || step === 'done' || grammar.looksLikeJobPost(text) && !grammar.seeksWork(text)) return;
+    // «سني 16 ادفع ازاي» in the middle of the questions: only what names itself an age, the rest is their answer.
+    if (step === 'questions' || step === 'old_cv') { const told = hear.labelledAge(text); if (told !== null) cv().age = told; return; }
     const lines = step === 'together' ? text.split('\n') : [text];
-    const age = lines.map(line => hear.saidAge(line) ?? (step === 'together' ? hear.listedAge(line) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
+    const age = lines.map(line => hear.saidAge(line) ?? (step === 'together' ? hear.listedAge(line, c.now) : null)).find(one => one !== null), degree = lines.map(line => hear.saidDegree(line)).find(one => one !== null);
     if (age != null) { state.age = age; if (data?.age !== undefined) data.age = age; }
     if (degree != null) state.degree = degree;
   }
   const who = (): { age?: number; degree?: Degree } => { const { age, degree, cv: data } = g(); return { age: data?.age ?? age, degree }; };
-  /** An ad that turns this person away. */
-  const misfit = (jobs: readonly GuidedJob[]): boolean => jobs.some(({ ad }) => !personFits(ad, who()));
+  /** An ad that turns this person away. Whoever paid keeps the job they paid to reach. */
+  const misfit = (jobs: readonly GuidedJob[]): boolean => !c.entitled() && jobs.some(({ ad }) => !personFits(ad, who()));
 
   // ── before the jobs ───────────────────────────────────────────────────────
   interface Heard { field?: JobSearch['field']; place?: JobSearch['place']; years?: number; age?: number; degree?: Degree; licence?: NonNullable<GuidedState['licence']>; salary?: number;
@@ -371,13 +373,15 @@ export function createGuided(c: GuidedContext) {
   /** Nobody pays for a job whose own ad turns them away. Not for somebody who has the account on their screen or paid already. */
   async function turnedAway(): Promise<boolean> {
     const { chosen, step } = g();
-    if (!chosen || step === 'pay' || c.entitled() || !misfit([chosen])) return false;
+    if (!chosen || step === 'pay' || !misfit([chosen])) return false;
     await refit(); return true;
   }
   async function choose(job: GuidedJob): Promise<void> {
     const st = s(), state = g();
     if (misfit([job])) { await refit(); return; }
     c.forgetTerms(); state.chosen = job;
+    // The offer below names the week: a month picked for the job before it would ask for another sum.
+    if (st.payment && !st.payment.awaitingReceipt) st.payment = null;
     st.wantedField = { track: job.track, roleId: job.roleId };
     st.preview = { status: 'shown', atMs: c.now, vacancyIds: (state.jobs ?? [job]).map(one => one.vacancyId) };
     st.offerQuestion = null; st.awaiting = null; c.go('paywall'); next('offer');
@@ -582,6 +586,7 @@ export function createGuided(c: GuidedContext) {
     while (lines.length) {
       const one = g().ask ?? 'name', retried = !!g().retried, got = await take(one, lines, retried);
       if (got === 'again') {
+        if (await turnedAway()) return;
         const text = (say.againAr[one] ?? (() => question()))(f());
         // Twice the same hint, then a person.
         if (retried) { s().unknownCount = misses; asked.add(text); await c.unknown(text, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return; }
@@ -593,10 +598,10 @@ export function createGuided(c: GuidedContext) {
       g().before = one; g().ask = after; g().at = after;
       const studied = one === 'education' ? hear.saidDegree(cv().education ?? '', true) : null;
       if (studied !== null) g().degree = studied;
-      // Before the money: the job they chose turns them away. Another one, and the questions go on from here.
-      if ((one === 'age' || one === 'education') && await turnedAway()) return;
       lines = got.left;
     }
+    // Before the money: the job they chose turns them away. Another one, and the questions go on from here.
+    if (await turnedAway()) return;
     ask([lead, question()].filter(Boolean).join('\n'));
   }
   /** What they typed while the next question was still on its way belongs to the one before it. */
@@ -735,7 +740,7 @@ export function createGuided(c: GuidedContext) {
     const done = (): true => { s().unknownCount = 0; return true; };
     if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text) && !(state.step === 'method' && grammar.agreesButNotToSharing(text) === 'no')) return false;
     // «انا عندي 45 سنة ينفع؟» about a job for people up to 35: no «السن مش شرط», and no price for it.
-    if (state.chosen && ['offer', 'plans', 'method', 'together'].includes(state.step) && s().stage !== 'refused' && !c.entitled() && misfit([state.chosen])) {
+    if (state.chosen && ['offer', 'plans', 'method', 'together'].includes(state.step) && s().stage !== 'refused' && misfit([state.chosen])) {
       if (state.step === 'together') cv().notes = [...cv().notes ?? [], text.slice(0, 2000)].slice(-12); else apply(listen(text), text);
       await refit(); return done();
     }

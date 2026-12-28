@@ -24,15 +24,16 @@ const COUNT: Record<string, number> = { 'سنتين': 2, 'تلات': 3, 'تلا�
 /** `asked`: the message answers «خبرتك كام سنة؟», so a bare number is the answer. «3 سنين» in the list of three things is one too; «25 سنة» is an age. */
 export function saidYears(text: string, asked = false): number | null {
   // «انا عمري 15 سنه» was read as fifteen years of work, and a child got the price (Dec 26).
-  const said = loose(text), own = said.replace(AGE_SAID, ' ').replace(asked ? /$^/u : YOUNG, ' ');
+  const said = loose(text), own = withoutAge(said).replace(asked ? /$^/u : YOUNG, ' ');
   if (own !== said) return own.trim() ? saidYears(own.replace(/\s+/gu, ' ').trim(), asked) : null;
   // «عندي 25 سنة وخبرة سنتين»: with their age taken out, what is left says the years of work.
   const whole = loose(text), rest = whole.replace(/(^| )(?:1[89]|[2-6]\d) ?سنه(?= \S)/u, '$1');
   return (rest === whole ? null : yearsIn(rest, false)) ?? yearsIn(text, asked);
 }
-const AGE_SAID = /(?:^| )(?:سني|عمري|السن|سن|العمر|عمر)(?: هو)? ?(\d{2}) ?(?:سنه|عام)?(?= |$)/gu;
+const AGE_SAID = /(?:^| )(?:سني|عمري|السن|سن|العمر|عمر)(?: هو)? ?(\d{2}) ?(?:سنه|عام)?(?= |$)(?! (?:(?:ل|الي|لحد|لغايه|حتي) ?)?\d{2}(?= |$))/gu;
+const withoutAge = (value: string): string => value.replace(AGE_SAID, ' ');
 /** «عندي 16 سنة» with nothing about work after it. */
-const YOUNG = /(?:^| )(?:انا )?عندي (1[4-7]) ?(?:سنه|عام)(?= |$)(?! (?:\S+ )?(?:خبر\S*|شغل|في|ف)(?= |$)| من (?:ال)?(?:خبر|شغل|عمل))/u;
+const YOUNG = /(?:^| )(?:انا )?عندي (1[4-7]) ?(?:سنه|عام)(?= |$)(?! (?:خبر\S*|شغل|بشتغل|شغال\S?|في|ف)(?= |$)| من (?:ال)?(?:خبر|شغل|عمل))/u;
 const MORE_THAN = /(?:^| )(?:اكتر|اكثر|ازيد) من ?(\d{1,2}) ?(?:سنه|سنين|سنوات|عام)(?= |$)/u;
 function yearsIn(text: string, asked: boolean): number | null {
   const value = loose(text);
@@ -71,18 +72,31 @@ export function listedYears(text: string): number | null {
 /** «عندي 25 سنة», «سني 40», «27 سنة»; `asked`: «27» or the year of birth. */
 export function saidAge(text: string, asked = false, nowMs = 0): number | null {
   const value = loose(text), fits = (n: number): number | null => n >= 14 && n <= 75 ? n : null;
-  const said = [...value.matchAll(AGE_SAID)][0]
-    ?? (has(value, 'خبره|خبرتي|بشتغل|شغال|شغاله|بقالي|اشتغلت|قعدت|(?:من|طول) \\d{1,2} ?(?:سنه|عام)') || MORE_THAN.test(value) ? null : /(?:^| )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value) ?? YOUNG.exec(value));
+  // «الإعلان لحد 30 سنة وأنا 35»: theirs, not the ad's.
+  const label = labelledAge(text);
+  if (label !== null) return label;
+  const said = /(?:^| )و?انا (?:عندي )?([1-7]\d)(?: ?(?:سنه|عام))?$/u.exec(value)
+    ?? (has(value, 'خبره|خبرتي|بشتغل|شغال|شغاله|بقالي|اشتغلت|قعدت|مطلوب|يشترط|بيشترط|(?:من|طول) \\d{1,2} ?(?:سنه|عام)') || MORE_THAN.test(value) ? null : /(?:^| )(?<!(?:^| )(?:لحد|لغايه|حتي|الي|لي|ل|من|فوق|تحت) )(1[89]|[2-6]\d) ?(?:سنه|عام)(?= |$)/u.exec(value) ?? YOUNG.exec(value));
   if (said) return fits(+said[1]);
   if (!asked) return null;
   const born = /(?<!\d)(19[4-9]\d|20[01]\d)(?!\d)/u.exec(value);
   if (born) return fits(new Date(nowMs).getUTCFullYear() - +born[1]);
-  const alone = /(?<!\d)(\d{2})(?!\d)/u.exec(value);
+  // «المرتب 16 الف», «16 شارع النصر», «ابني 16 سنة» are no age of theirs, and a wrong one under 18 takes every job away.
+  const alone = /^(?:(?:انا|عندي|حوالي|تقريبا) )*(\d{2})(?: ?(?:سنه|عام))?(?: (?:تقريبا|بالظبط|تمام))?$/u.exec(value) ?? /(?<!\d)(1[89]|[2-7]\d)(?! ?(?:\d|الف|الاف|جنيه|ساعه|ساعات|يوم|شارع))/u.exec(value);
   return alone ? fits(+alone[1]) : null;
 }
+/** «سني 40», «عمري 15 سنة», «السن 42»: named as an age, and not the ad's («السن 20-30», «مطلوب … السن 25»). */
+export function labelledAge(text: string): number | null {
+  const value = loose(text), found = [...value.matchAll(AGE_SAID)][0];
+  if (!found || !/(?:سني|عمري)/u.test(found[0]) && has(value, 'مطلوب|يشترط|بيشترط|شرط|مكتوب|(?:ال)?اعلان')) return null;
+  return +found[1] >= 14 && +found[1] <= 75 ? +found[1] : null;
+}
 
-/** «2. 23» or «23» on a line of its own, in the answer to the list of questions. */
-export const listedAge = (line: string): number | null => { const n = +(/^\s*(?:2\s*[.)\-–_:]\s*)?(\d{2})\s*(?:سن[ةه])?\s*$/u.exec(normalizeDigits(line))?.[1] ?? 0); return n >= 14 && n <= 75 ? n : null; };
+/** «2. 23», «2. مواليد 2001» or «23» on a line of its own, in the answer to the list of questions. */
+export function listedAge(line: string, nowMs: number): number | null {
+  const second = /^\s*2\s*[.)\-–_:]\s*(\D.*|\d{2}(?!\d).*|(?:19|20)\d\d\s*)$/u.exec(normalizeDigits(line))?.[1] ?? line;
+  return second !== line || /مواليد/u.test(line) || /^\s*[\d٠-٩]{2}\s*(?:سن[ةه]|عام)?\s*$/u.test(line) ? saidAge(second, true, nowMs) : null;
+}
 
 export function saidLicence(text: string, asked = false): Licence | null {
   // «دي مهنية، أنا معايا رخصة خاصة»: theirs, not the ad's.
@@ -191,7 +205,7 @@ const SETTLES = /(?:^| )(?:خليك|خلينا|خليها|[هحن]?ا?ختار\S
 const TO_KNOW = /(?:^| )(?:عا[يو]ز\S?|محتاج\S?|حاب\S{0,2}|ممكن)(?: \S+){0,4}? (?:[اتن]?عرف\S*|[اتن]?فهم\S*|ا?سال\S*|ا?ستفسر\S*|(?:ال)?تفاصيل\S*|معلومات)(?= |$)/gu;
 const ASKS_ABOUT = /(?:^| )[وف]?(?:فين|منين|انهي|انهو|ايه|كام|بكام|امتي|ازاي|ليه|هل|(?:ال)?تفاصيل\S*|معلومات (?:عن|اكتر|اكثر|تاني\S?)|[اتن]عرف\S*|ا?سال\S{0,2}|ا?ستفسر\S*|يعني اي|متاح\S?|[يت]نفع (?:ل\S+|من|لو|بدون|اي|حد))(?= |$)/u;
 /** «عايز رقم 2 بس المرتب كام؟» chooses and asks. */
-const commits = (text: string): boolean => menuChoice(text) !== null || CHOOSES.test(loose(text).replace(TO_KNOW, ' '));
+const commits = (text: string): boolean => menuChoice(text) !== null || !/^(?:(?:طب|طيب|هو|و) ?)*هل /u.test(loose(text)) && CHOOSES.test(loose(text).replace(TO_KNOW, ' '));
 export const choosesJob = (text: string): boolean => commits(text) || AGREES.test(loose(text));
 /** «رقم 2 فين في الجيزة», «ممكن رقم واحد اعرف المكان», «يعني ايه مودريتور»: a job named in a question is not the job they choose; 11 of 48 people got the price for one (Dec 25-28). */
 export const asksAboutJob = (text: string): boolean => (/[?؟]/u.test(text) || ASKS_ABOUT.test(loose(text))) && !commits(text);
@@ -200,7 +214,7 @@ export const asksAboutJob = (text: string): boolean => (/[?؟]/u.test(text) || A
 export const wishesForWork = (text: string): boolean => !/(?:وظيف[ةه]|شغل|شغلان[ةه])\s+ال\S/u.test(text) && /(?:^(?:(?:لو سمحت\S?|ممكن|طيب|طب|بص) )*(?:اي )?|(?:عا[يو]ز\S?|محتاج\S?|بدور علي|نفسي في) (?:\S+ )?)(?:وظيفه|وظايف|شغل|شغلانه) (?!دي|ده|دا|رقم|اولي|تاني|ثاني|تالت|ثالث)\S|^(?:طب |طيب )?(?:مفيش|مافيش|او) (?!غير)/u.test(loose(text));
 /** Which of the listed jobs they mean. `digit`: only a number, which answers the list on their screen; two numbers are `many`. */
 export function pickedJob(text: string, jobs: readonly GuidedJob[]): { at: number; digit: boolean; named?: true } | 'many' | null {
-  const value = loose(text), alone = menuChoice(text);
+  const value = withoutAge(loose(text)).replace(/(?:^| )ساعه \d{1,2}(?= |$)/gu, ' ').replace(/\s+/gu, ' ').trim(), alone = menuChoice(text);
   if (alone) return alone <= jobs.length ? { at: alone - 1, digit: true } : null;
   if (value.split(' ').length > 10 || /[?؟]/u.test(text) || /(?:^| )(?:مش|غير|ولا|بلاش)(?: |$)/u.test(value) || has(value, '\\d{1,2} ?(?:سنه|سنين|شهور|الاف)|سنه|مره')) return null;
   if (otherJobs(text) || has(value, 'درجه|رخصه|رخصتي|(?:ال)?(?:ثانوي|اعدادي|ابتدايي|ابتدائي)')) return null;
@@ -291,7 +305,7 @@ export const wantsNone = (text: string): boolean => {
 /** «نوع الشغل مش مناسب»: the reason is in it, so the next question is the work they want. */
 export const wrongKind = (text: string): boolean => /(?:^| )(?:نوع (?:ال)?(?:شغل|شغلانه|شغلانات|وظايف|وظيفه)) (?:\S+ )?(?:مش|مو|غير) /u.test(loose(text)) && !searchChoices(text).field;
 /** «رقم 2 بعيدة عليا» turns the second one down. */
-export const farForMe = (text: string): boolean => tooFar(text) && !/(?:^| )(?:مش|ولا|غير|بس) (?:\S+ )?بعيد/u.test(loose(text)) && !commits(text);
+export const farForMe = (text: string): boolean => tooFar(text) && !/(?:^| )(?:مش|ولا|غير) (?:\S+ )?بعيد/u.test(loose(text)) && (!commits(text) || /(?:^| )(?:بس|لكن) (?:\S+ )?بعيد/u.test(loose(text)));
 export const tooFar = (text: string): boolean => /(?:^| )(?:بعيد|بعيده|بعاد|بعيدين|المسافه|مسافه)(?: |$)/u.test(loose(text));
 /** «تبلغوني إزاي لما يجيلكم شغل؟», «لما ينزل إعلان لازم أدفع؟» ask about it; «ممكن تبلغني لما ينزل شغل؟» wants it. */
 const ASKS_HOW = /(?:^| )[وف]?(?:كام|بكام|ايه|فين|ازاي|امتي|مين|منين|ليه|هل|[اهن]?دفع|[اهن]?شترك|فلوس|بفلوس|باشتراك)(?= |$)/u;
