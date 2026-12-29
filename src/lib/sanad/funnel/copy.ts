@@ -728,7 +728,9 @@ export function jobsScheduleAr(nextAtMs: number | null, nowMs: number, gmailConn
 }
 const dailyDisplayText = (text: string) => stripInvisibleMarks(text).replace(/\s+/g, ' ');
 export function digestTextAr(items: readonly DigestItem[]): string {
-  const deadline = items.map(item => item.replyDeadlineLocal ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal).sort()[0] ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal;
+  // Midnight is the end of the day, not its first minute.
+  const last = (time: string) => time === '00:00' ? '24:00' : time;
+  const deadline = items.map(item => item.replyDeadlineLocal ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal).sort((x, y) => last(x) < last(y) ? -1 : 1)[0] ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal;
   const line = (item: DigestItem) => Array.from(dailyDisplayText(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`)).slice(0, 80).join('')
     + (item.channel === 'email' && item.destinationDomain ? ` — هيتبعت على: ${dailyDisplayText(item.destinationDomain)}` : '')
     + (item.auto ? ' (هيتبعت تلقائي)' : '');
@@ -784,6 +786,8 @@ const summaryLine = (item: { n: number; title: string; employerLabel: string }) 
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {
   return ['أنهي إيميل رجع؟ ابعت رقمه من دول:', ...sent.map(summaryLine)].join('\n');
 }
+/** For somebody who never connected: nothing to renew (owner, Dec 29, #186). The link is under it. */
+export const GMAIL_FIRST_CONNECT = 'عشان أقدّم من إيميلك على الوظايف اللي بالإيميل، اربط Gmail من هنا:';
 export function summaryGmailReconnectAr(): string {
   return `ربط Gmail محتاج يتجدّد عشان أقدّم من إيميلك. ${GMAIL_CONNECT_HINT}`;
 }

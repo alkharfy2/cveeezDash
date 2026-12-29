@@ -2,7 +2,7 @@ import { erasureActive } from '../funnel/erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { Conversation } from '../funnel/store';
-import { summaryGmailReconnectAr } from '../funnel/copy';
+import { GMAIL_FIRST_CONNECT, summaryGmailReconnectAr } from '../funnel/copy';
 import { digestSkipReason } from '../daily/store';
 import { customerFixableGmailReason, issueConnectLink, OAUTH, type GmailToken } from './oauth';
 import { readGmailConfig, SANAD_PUBLIC_ORIGIN } from './config';
@@ -25,7 +25,7 @@ export async function prepareReconnect(db: Firestore, c: Conversation, convId: s
   if (!never && !reconnectPending(t, c)) return null;
   const url = await issueConnectLink(db, convId, { ...opts,
     config: { publicOrigin: readGmailConfig(opts.env)?.publicOrigin ?? SANAD_PUBLIC_ORIGIN } });
-  return url ? { text: `${summaryGmailReconnectAr()}\n${url}`, generation: t?.generation ?? 0,
+  return url ? { text: `${never ? GMAIL_FIRST_CONNECT : summaryGmailReconnectAr()}\n${url}`, generation: t?.generation ?? 0,
     ...(never ? { neverConnectedAtMs: opts.nowMs } : {}) } : null;
 }
 /** Read before the caller writes. The immutable digest/summary claims the notice in the same transaction. */

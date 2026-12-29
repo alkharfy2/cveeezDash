@@ -51,9 +51,8 @@ export async function digestItemsForTurn(db: Firestore, convId: string, digestId
   return digest.items.map((item, index) => {
     const a = allocations[index].data() as Allocation | undefined;
     if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== digest.ymd) return item;
-    // Before delivery the acknowledgment cutoff also applies; delivered email approvals use their own deadline.
-    const approval = a.approvalDeadlineMs ?? a.deliverDeadlineMs;
-    const deadline = a.digestDeliveredAtMs === null ? Math.min(a.ackDeadlineMs, approval ?? a.ackDeadlineMs) : approval;
+    // Until when a yes is taken once the list is with them (`replyToDigest`). The 13:00 cutoff is ours: a list that has not gone out by then never does (#186).
+    const deadline = a.approvalDeadlineMs ?? a.deliverDeadlineMs ?? a.ackDeadlineMs;
     return deadline == null ? item : { ...item, replyDeadlineLocal: formatBusinessTime(deadline) };
   });
 }
