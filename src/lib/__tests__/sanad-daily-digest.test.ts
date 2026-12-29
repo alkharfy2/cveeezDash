@@ -150,13 +150,21 @@ async function deadlineCases() {
     getAll: async (...refs: ReturnType<typeof doc>[]) => Promise.all(refs.map(ref => ref.get())) } as unknown as Firestore;
   const pending = await digestItemsForTurn(db, convId, digestIdFor(convId, ymd), nowMs);
   assert(pending);
-  assert(digestTextAr(pending).endsWith('آخر ميعاد الساعة 2:30 الضهر.'), 'digest service passes the configured acknowledgment cutoff before delivery');
+  assert(digestTextAr(pending).endsWith('آخر ميعاد الساعة 6:15 بالليل.'), 'the list names the time a yes is taken until, not our own cutoff for sending it');
   stored.set(`sanad_allocations/${a.allocId}`, { ...a, digestDeliveredAtMs: nowMs });
   const delivered = await digestItemsForTurn(db, convId, digestIdFor(convId, ymd), nowMs);
   assert(delivered);
   assert(digestTextAr(delivered).endsWith('آخر ميعاد الساعة 6:15 بالليل.'), 'delivered email uses its allocation approval deadline instead of the acknowledgment cutoff');
+  // A kit alone is taken until midnight; beside an email the earlier one is named.
+  const kit = { ...a, allocId: items[1].allocId, applicationId: items[1].applicationId, channel: 'kit' as const, approvalDeadlineMs: null, deliverDeadlineMs: cairoAt('2026-11-27', '00:00') };
+  stored.set(`sanad_allocations/${kit.allocId}`, kit);
+  for (const [list, expected] of [[[items[1]], '12 بالليل'], [[items[1], items[0]], '6:15 بالليل']] as const) {
+    stored.set(`sanad_digests/${digestIdFor(convId, ymd)}`, { convId, ymd, status: 'built', items: list });
+    const shown = await digestItemsForTurn(db, convId, digestIdFor(convId, ymd), nowMs);
+    assert(shown); assert(digestTextAr(shown).endsWith(`آخر ميعاد الساعة ${expected}.`), expected);
+  }
   assert.equal(items[0].replyDeadlineLocal, undefined, 'display deadlines do not mutate the immutable stored item mapping');
-  console.log('✓ configured acknowledgment cutoff and delivered-email approval deadline');
+  console.log('✓ the reply deadline in the list: email, kit until midnight, and both');
 }
 deadlineCases().catch(error => { console.error(error); process.exitCode = 1; });
 
