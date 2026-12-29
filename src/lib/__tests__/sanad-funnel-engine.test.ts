@@ -3162,6 +3162,20 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   for (const base of [search, list]) await has(base, 'من ٣الى ١١ مساء', copy.EARLY_ANSWERS.hours);
   // A field, a city or a trade next to the age is the search itself.
   assert.ok(!text(await run(search, inbound('محاسب عندي 40 سنة من القاهرة'), fake())).includes(copy.EARLY_ANSWERS.age));
+  // #185: under 18 nothing is sold in the classic chat either: before the list, under it and at the offer, until they say another age. What names no age of theirs changes nothing.
+  for (const base of [search, list, notice, state('paywall')]) for (const said of ['سني 16', 'انا عمري 17 سنة ينفع؟']) {
+    let r = await run(base, inbound(said), fake()); assert.equal(text(r), copy.TOO_YOUNG, said);
+    for (const more of ['1', '2', 'عايز اشترك', 'بكام', 'محاسب من القاهرة']) { r = await run(r.state, inbound(more), fake()); assert.equal(text(r), copy.TOO_YOUNG, more); assert.equal(r.state.payment ?? null, null); }
+    r = await run(r.state, inbound('تمام شكرا'), fake()); assert.ok(!/جنيه/u.test(text(r))); r = await run(r.state, inbound('لا انا عمري 20 سنة'), fake()); assert.ok(!text(r).includes(copy.TOO_YOUNG)); assert.equal(r.state.toldAge, 20);
+  }
+  // A menu of ways to pay is no account yet; whoever has the account goes on. The trust question does not open the payment, and neither does somebody else's age.
+  const menu = state('paywall'); menu.payment = { awaitingReceipt: true, screenshotAsked: false, plan: 'trial', choosing: true } as any; let young = await run(menu, inbound('سني 17'), fake()); assert.equal(text(young), copy.TOO_YOUNG); young = await run(young.state, inbound('1'), fake()); assert.equal(text(young), copy.TOO_YOUNG);
+  const account = state('paywall'); account.payment = { awaitingReceipt: true, screenshotAsked: false, plan: 'trial', method: 'vodafone_cash' } as any; assert.ok(!text(await run(account, inbound('سني 17'), fake())).includes(copy.TOO_YOUNG));
+  young = await run(state('paywall'), inbound('سني 17، انتوا شركة حقيقية؟ ادفع ازاي؟'), fake()); assert.equal(text(young), copy.TOO_YOUNG); assert.equal(young.state.payment ?? null, null);
+  for (const said of ['والدي عنده 45 سنة', 'ادفع ازاي']) { young = await run(young.state, inbound(said), fake()); assert.equal(text(young), copy.TOO_YOUNG, said); }
+  young = await run(young.state, inbound('انتوا شركة حقيقية؟'), fake()); assert.equal(text(young), `${copy.TRUST_ANSWER}\n\n${copy.TOO_YOUNG}`);
+  young = await run(state('paywall'), inbound('سني 17', 'image', file('image')), fake()); assert.equal(young.state.toldAge, 17); assert.equal(text(await run(young.state, inbound('ادفع ازاي'), fake())), copy.TOO_YOUNG);
+  for (const said of ['ابني 16 سنة', 'خبرة 16 سنة', 'المرتب 16 الف', 'سني 18']) assert.ok(!text(await run(search, inbound(said), fake())).includes(copy.TOO_YOUNG), said);
   await has(list, 'اعمل مدرسه خبرة 16عام', 'مش من المجالات'); await has(list, 'كنت شغال ممرض 5 سنين', copy.DETAIL_NOTED);
   await has(list, 'لا عايزة فى محافظتى', copy.ASK_JOB_PLACE); await has(list, 'كنت عايزة شغل يكون اقرب ليا', copy.CITY_LEVEL);
   await has(search, 'مجال تاني', copy.ASK_OTHER_FIELD); await has(list, 'دا شغل اونلاين ؟', copy.HOME_OR_OFFICE);

@@ -8,7 +8,7 @@ import { ANY_FIELD, anyWork, asksForWork, asksWhatIsAvailable, ENTRY_TRACKS, exp
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, saidGender, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import { createGuided } from './guided';
-import { asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames } from './guided-hear';
+import { ageNow, asksSomething, asksToSpeak, isQuestion, nameIn, notAName, notSearched, plainNames, wasYears } from './guided-hear';
 import { forWomanAr, notSearchedAr } from './guided-copy';
 import { customerTrack } from './guided-state';
 import * as onboarding from './onboarding';
@@ -157,6 +157,8 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   const accounts = new Set<StepResult['replies'][number]>();
   /** The reply is an answer in a model's words. */
   let inWords = false;
+  /** The reply is the last word on it: said again as it is, never by a model. */
+  let settled = false;
   let offerCache: OfferTerms | null = null;
   /** «ابعت 1 للمسح، أو 2 نكمّل» is open and this message may answer it. */
   let erasurePending: FunnelState['pendingControl'] = null;
@@ -168,7 +170,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
    * answered in words, with the open question in one line; when no model can answer, the fixed reply stands. */
   async function neverTwice(): Promise<void> {
     const [only, more] = result.replies;
-    if (message?.kind !== 'text' || !spot || spot.step === 'offer' || more || only?.kind !== 'text' || result.handoff || result.consents.length || aside || inWords || !/\p{L}/u.test(message.text) || neverByModel(message.text)) return;
+    if (message?.kind !== 'text' || !spot || spot.step === 'offer' || more || only?.kind !== 'text' || result.handoff || result.consents.length || aside || inWords || settled || !/\p{L}/u.test(message.text) || neverByModel(message.text)) return;
     // A card shows what they corrected, and what happens to their data is said in the approved words only, however often they ask.
     if (spot.step === 'card' && only.text !== copy.CARD_REASK || only.text.includes(privacyDetails()) || !saidLast(s.file, womanAr(only.text))) return;
     read ??= { own: message.text.trim(), words: null, closed: null, avoid: null };
@@ -584,6 +586,29 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   function remember(question: string, said: string, invited = false, quiet = false): void {
     s.salesTalk = [...(s.salesTalk ?? []), { q: scrubContacts(theirs(question)).slice(0, 200), a: said.slice(0, 320), ...(invited ? { invited } : {}), ...(quiet ? { quiet } : {}) }].slice(-4);
   }
+  /** Under 18 nothing is sold (owner, Dec 29, #185): one line, no list and no price, until they say another age. */
+  function tooYoung(): void {
+    s.unknownCount = 0; s.awaiting = null; s.offerQuestion = null; s.payment = null; if (s.jobSearch) delete s.jobSearch.offeredFor;
+    go('job_search'); settled = true; remember(message?.text ?? '', copy.TOO_YOUNG, false, true); reply(copy.TOO_YOUNG); event('too_young');
+  }
+  /** Before anything else reads the message. A person, their data, a complaint, money they sent and a CV order are answered as always; so is whoever has the account already. */
+  async function underAge(text: string): Promise<boolean> {
+    // A menu of ways to pay is no account yet.
+    const account = !!s.payment?.screenshotAsked || paying() && !s.payment?.choosing;
+    if (entitled() || account || !text.trim()) return false;
+    const post = grammar.looksLikeJobPost(text) && !grammar.seeksWork(text), own = guided.begin() && guided.owns();
+    if (own) guided.remember(text); else { const age = post ? null : ageNow(text, s.toldAge); if (age !== null) s.toldAge = age; else if ((s.toldAge ?? 18) < 18 && wasYears(text, s.toldAge!)) delete s.toldAge; }
+    if (own ? !guided.minor() : (s.toldAge ?? 18) >= 18) return false;
+    if (post || grammar.humanHandoffRequest(text) || grammar.complaintRequest(text) || grammar.paidUs(text) || grammar.paymentClaim(text) || grammar.refundOrCancel(text)) return false;
+    // Their data, who we are, a bot or not: the answer as always, with the line under it. The fixed answers of the offer name the price.
+    const pays = grammar.asksHowToPay(text) || grammar.asksWhereToPay(text) || grammar.paywallIntent(text) !== null, asked = pays ? null
+      : grammar.privacyRequest(text, true) || grammar.dataQuestion(text) ? privacyDetails() : grammar.trustQuestion(text) || grammar.asksIfBot(text) ? copy.TRUST_ANSWER : null;
+    if (!pays && ['cv', 'linkedin'].includes(grammar.routingIntent(text) ?? '')) return false;
+    if (!asked && heard(copy.TOO_YOUNG) && (grammar.isAcknowledgement(text) || grammar.isCourtesy(text))) return rest(text);
+    if (own) await guided.stopMinor(text.trim()); else tooYoung();
+    if (asked) { const last = result.replies.at(-1); if (last?.kind === 'text') last.text = `${asked}\n\n${last.text}`; }
+    return true;
+  }
   /** The payment text is out: a receipt is asked only from somebody who has an account to pay to. */
   const payNext = (): string => s.payment?.choosing ? copy.PICK_METHOD_AGAIN : copy.RECEIPT_PROMPT;
   /** What to send next at the offer: the receipt once the payment details are out, else 1 or 2. */
@@ -942,7 +967,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       // Under the card a voice note may say nothing we can use: applyEdit decides whether it counts.
       if (s.stage !== 'card' && s.stage !== 'editing') s.unknownCount = 0;
       if (grammar.gmailDisconnectRequest(r.text)) { await release(); await disconnectGmail(); return null; }
-      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && (await answersErasure(r.text) || handleControl(r.text)) || await distressed(r.text) || await guided.heard(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && (await answersErasure(r.text) || handleControl(r.text)) || await distressed(r.text) || await underAge(r.text) || await guided.heard(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
         await release(); return null;
       }
       return r.text;
@@ -1773,7 +1798,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   }
 
   const guided = createGuided({
-    state: () => s, now, message, services, service, entitled, pool, reply, silent: () => { cardOnItsWay = true; }, stagePrompt, event, go, handoff, unknown, orderAtOffer,
+    state: () => s, now, message, services, service, entitled, pool, reply, silent: () => { cardOnItsWay = true; }, tooYoung, stagePrompt, event, go, handoff, unknown, orderAtOffer,
     searchQuery, hearWishes, offerTerms, forgetTerms: () => { offerCache = null; waysCache = undefined; }, waysToPay, paymentOffer: plan => paymentOffer(null, plan), showMethods,
     answerDoubt, answerByAi, consentCurrent: () => processingReplyIsCurrent() && /^consent-g/u.test(processingVersion()), privacyDetails, grantProcessing, acceptFile, queueFile, runExtraction: () => runExtraction(false),
     refuseProcessing: text => {
@@ -2047,7 +2072,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null, erasureAskedAtMs: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, file: null, salesTalk: [], toldHowAtMs: null, reasonAsked: false, planAsked: false, declined: false, accused: 0, offerQuestion: null, earlyAnswerFor: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, heardGender: null, avoid: null, fieldPick: false, heldInbound: null, outageRetry: null, guided: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, file: null, salesTalk: [], toldHowAtMs: null, reasonAsked: false, planAsked: false, declined: false, accused: 0, offerQuestion: null, earlyAnswerFor: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, heardGender: null, toldAge: null, avoid: null, fieldPick: false, heldInbound: null, outageRetry: null, guided: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -2888,6 +2913,9 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
   // After a no, «تمام» only closes the talk; «نبدأ», a job or the price opens it again.
   if (declined() && guided.owns() && m.kind === 'text' && grammar.isAcknowledgement(m.text) && !grammar.startsNow(m.text)) { rest(m.text); return finish(); }
   if (m.kind === 'text' && aiOff(m.text)) return finish();
+  if (m.kind === 'text' && await underAge(m.text)) return finish();
+  // «سني 17» under a picture counts from the next message on; the picture itself is taken as always.
+  if (m.kind !== 'text' && !entitled() && m.text.trim()) { const age = ageNow(m.text, s.toldAge); if (age !== null) s.toldAge = age; }
   if (await readIt()) return finish();
   if (await guided.turn(m)) { interested(); return finish(); }
   if (m.kind === 'text' && (dropsEarlyAnswer(m.text) || await interceptPayment(m.text))) return finish();
@@ -2975,7 +3003,7 @@ async function turn(state: FunnelState, input: FunnelInput, services: FunnelServ
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
-        s.jobSearch = null; s.cvDraft = null; s.wantedField = null; s.wantedRemote = false; delete s.heardGender;
+        s.jobSearch = null; s.cvDraft = null; s.wantedField = null; s.wantedRemote = false; delete s.heardGender; delete s.toldAge;
         result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused',
           reply: normalizeLoose(theirs(m.text)).slice(0, 40), inboundId: m.id, atMs: now });
         event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();

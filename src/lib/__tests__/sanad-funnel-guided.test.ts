@@ -340,7 +340,7 @@ async function askedBeforeTheYes() {
     ['ليه ادفع وانا ممكن ادور لوحدي', 'لوحدك مجانًا.\nاللي بتدفعه لـCVeeez'], ['هستفيد ايه؟', 'CV مخصوص لكل وظيفة'], ['ينفع ادفع بعد ما اشتغل؟', 'بيتدفع قبل ما نبدأ'], ['ينفع ادفع نص المبلغ؟', 'أسبوع بـ250 جنيه'],
     ['ممكن استرد فلوسي؟', 'استرجاع المبلغ'], ['لو مجاش 7 وظايف؟', 'أقل من 7 وظايف، بنزوّدلك أسبوع'], ['طب لو متعينتش؟', 'التعيين قرار الشركة'], ['هيكلموني امتى؟', 'الرد بييجي من الشركة نفسها'],
     ['مين بيقدملي انا ولا انتوا؟', 'ربطت Gmail، بقدّم من إيميلك بعد موافقتك'], ['فيه تأمينات؟', 'اللي مكتوب في الإعلان بس'], ['لازم خبرة؟', 'عادي من غير خبرة'], ['فين مقركم؟', 'أونلاين هنا على واتساب'],
-    ['التقديم فين؟', 'لينك أو رقم في الإعلان'], ['اسم الشركة ايه؟', 'سيتي مول'], ['ايه المطلوب مني؟', 'خد بياناتك'], ['المطلوب ايه؟', 'خد بياناتك'], ['الشغل ده لسه موجود؟', 'مقدرش أأكد'], ['انا عندي 45 سنة ينفع؟', 'السن مش شرط'], ['معايا cv جاهز', 'هنستخدمه. هطلبه منك بعد']];
+    ['التقديم فين؟', 'لينك أو رقم في الإعلان'], ['اسم الشركة ايه؟', 'سيتي مول'], ['ايه المطلوب مني؟', 'خد بياناتك'], ['المطلوب ايه؟', 'خد بياناتك'], ['الشغل ده لسه موجود؟', 'مقدرش أأكد'], ['انا عندي 45 سنة ينفع؟', 'سند من سن 18 سنة'], ['معايا cv جاهز', 'هنستخدمه. هطلبه منك بعد']];
   for (const offer of [false, true]) for (const [question, answer] of both) {
     const c = await at(offer), text = await c.say(question);
     has(text, answer, offer ? '«نبدأ»' : 'ولا وظيفة'); assert.equal(c.state.owner, 'sanad', question); assert.equal(c.state.unknownCount, 0, question);
@@ -425,6 +425,7 @@ async function aQuestionIsNoChoice() {
   console.log('✓ a question about a job is answered and chooses nothing; a real choice still does');
 }
 
+const YOUNG = 'من سن 18 سنة، فمش هينفع';
 /** #182: the ad's own age and degree, before the price and before the payment. */
 async function whoTheAdTakes() {
   const young = job(1, { titleAr: 'مندوب مبيعات' }, { ageMin: 20, ageMax: 30 }), open = job(2, { titleAr: 'كاشير' }, { ageMin: 21, ageMax: 50 }), high = job(3, { titleAr: 'محاسب' }, { degreeAr: 'بكالوريوس' }), later = job(4, { titleAr: 'أمين مخزن' });
@@ -434,6 +435,9 @@ async function whoTheAdTakes() {
   }
   for (const [said, degree] of [['معايا دبلوم صنايع', 2], ['تعليم متوسط', 2], ['مؤهل فوق متوسط', 3], ['خريج كلية حقوق', 4], ['من غير مؤهل عالي معايا دبلوم', 2], ['انا مش متعلم', 0], ['معايا مؤهل اعدادية', 1], ['تانية ثانوي، ولم أكمل', null], ['انا تانيه ثانوي منازل', null], ['طالب في كلية تجارة', null], ['مدرس ثانوي', null], ['مفيش شهادة خبرة', null], ['لازم بكالوريوس؟', null], ['انا معايا دبلوم مش بكالوريوس', 2], ['انا معايا دبلوم ينفع ولا بكالوريوس', 2], ['معايا دبلوم وعايز شغل من غير مؤهل', 2], ['مش معايا بكالوريوس', null], ['معايا بكالوريوس تجارة', 4], ['عايز شغل من غير مؤهل', 0], ['تجارة', null]] as const) assert.equal(hear.saidDegree(said), degree, said);
   for (const [said, age, years] of [['انا عمري 15 سنه', 15, null], ['عندي 16 سنة', 16, null], ['انا عمري 15سنه', 15, null], ['عندي 16 سنة من الجيزة', 16, null], ['بقالي 20 سنة في المجال', null, 20], ['عندي 15 سنة في المبيعات', null, 15], ['مكتوب لحد 30 سنة وانا 35', 35, null], ['مكتوب من 20 ل 30 سنة', null, null], ['انا 28 سنه', 28, null], ['عندي 16 سنة وعايز شغل', 16, null], ['السن 20-30', null, null], ['مطلوب كاشير السن 25 سنة', null, null], ['سن49', 49, null], ['عندي 15 سنة خبرة', null, 15], ['عمري 45 سنه وخبره 20 سنه', 45, 20], ['سني 25 وخبرة 3 سنين', 25, 3]] as const) assert.deepEqual([hear.saidAge(said), hear.saidYears(said)], [age, years], said);
+  // An age, somebody else's, years of work, and the rule itself.
+  for (const [said, age] of [['والدي عنده 45 سنة', null], ['والدي عنده 45 سنة وانا 17 سنة', 17], ['عندي بنت في سن 17 سنة وعايزة شغل', null], ['انا 16 سنة خبرة', null], ['عندي 25 سنة ومعنديش خبرة', 25], ['انا عندي 40 سنة وشغال سواق', 40], ['انا عندي 17 سنة في تانية ثانوي', 17], ['شغال نجار عندي 25 سنة', null], ['35 سنة وعندي بنت', 35], ['انا 1', null], ['عمري ما اشتغلت', null], ['ده لبنتي\nانا ابلغ من العمر ٥٠ عاما', 50], ['انا ام عندي ولد\nعندي ٤٢ سنه', 42], ['عايز عقد عمل لابني 24سنة', 24], ['أنا عندي ١٧، أدفع إزاي؟', 17], ['أنا عندي ١٧ سنة، في شغل ليا؟', 17], ['أنا عندي ١٧ سنة في القاهرة', 17], ['انا عندي 16 سنة في المبيعات', null], ['سني 18 إلا شهرين', 17], ['أنا عندي ٣٥ سنة وبشتغل من وعمري ١٦ سنة', 35], ['اشتغلت كاشير وعمري 17 سنة', 17], ['انا عندي 20 الف', null], ['عندي 22 سنه من غير خبره', 22]] as const) assert.equal(hear.saidAge(said), age, said);
+  for (const [said, age] of [['هو لازم 18 سنة؟', null], ['يعني 18 سنة', null], ['اخويا 25 سنة هو اللي هيدفع', null], ['25 سنة خبرة', null], ['لا 35 سنة', 35], ['35', 35], ['سني 16', 16], ['1', null]] as const) assert.equal(hear.ageNow(said, 17), age, said);
   assert.equal(hear.saidLicence('دي مهنيه انا معيه رخصه قياده خاصه'), 'private');
   { const c = await at({ jobs: [[young, open, high], [young, open, later]] }), text = await c.say('معايا دبلوم تجارة'); lacks(text, 'محاسب', '250'); has(text, 'تمام.', 'مندوب مبيعات', 'كاشير'); assert.equal(c.state.guided!.degree, 2);
     const guide = c.calls.filter(call => call.name === 'suggestJobs').at(-1)!.args[2] as { degree?: number; exclude?: string[] }; assert.equal(guide.degree, 2); assert.ok(!guide.exclude?.includes('v1'), 'what fits them may come back'); }
@@ -443,7 +447,7 @@ async function whoTheAdTakes() {
   { const c = await at(); await c.say('2'); const text = await c.say('انا عندي 45 سنة ينفع؟'); assert.equal(chosen(c), 'v2', text); has(text, '«نبدأ»'); }
   // Fifteen years old is an age, not fifteen years of work, and no ad here says it takes them.
   { const c = await at({ jobs: [[young, open, high], [young, open, later], [], []] }), text = await c.say('انا عمري 15 سنه'); lacks(text, '250', 'كاشير', 'أمين مخزن'); assert.equal(c.state.guided!.age, 15); assert.notEqual(c.state.guided!.years, 15); assert.equal(c.events.includes('offer_shown'), false); }
-  { const c = chat({ jobs: [[job(1, {}, { ageMin: 16 }), job(2)]] }); await c.say('مبيعات، سنتين، القاهرة، سني 17'); const text = await c.say('1'); has(text, 'عمال نظافة'); lacks(text, 'عامل نظافة مكاتب'); }
+  { const c = chat({ jobs: [[job(1, {}, { ageMin: 16 }), job(2)]] }); const text = await c.say('مبيعات، سنتين، القاهرة، سني 17'); has(text, YOUNG); lacks(text, 'عمال نظافة', 'عامل نظافة مكاتب'); }
   // They say it only in the questions of the CV, before the money: another job, and the questions go on from there.
   for (const [age, back] of [['42', true], ['25', false]] as const) {
     const c = await at(); await c.say('1'); await c.say('نبدأ'); has(await c.say('1'), 'السؤال الأول'); has(await c.say('محمد علي حسن'), 'سنّك كام');
@@ -464,8 +468,8 @@ async function whoTheAdTakes() {
   for (const said of ['سني 15', 'معايا دبلوم']) { const c = chat({ jobs: [[high, job(5, { titleAr: 'محاسب أول' }, { degreeAr: 'عالي', ageMin: 21 })], []] }); await c.say('مبيعات، سنتين، القاهرة'); let text = await c.say(said); if (c.state.guided!.step === 'confirm') text = await c.say('1'); lacks(text, 'محاسب'); }
   { const c = await at({ jobs: [[open, high], []] }); await c.say('1'); assert.equal(chosen(c), 'v2'); }
   { const c = await at({ jobs: [[young, open], [later]] }); await c.say('2'); has(await c.say('انا عندي 45 سنة ينفع؟'), '«نبدأ»'); const text = await c.say('رقم 1'); lacks(text, '250'); assert.notEqual(chosen(c), 'v1', 'the age they gave a minute ago'); }
-  { const c = await at({ jobs: [[young, job(6, { titleAr: 'عامل تعبئة' }, { ageMin: 16 })]] }); await c.say('انا سني 17 وعايز رقم 2'); assert.equal(chosen(c), 'v6', 'the second takes them'); }
-  { const c = await at({ jobs: [[young, open], [], [young, open]] }); has(await c.say('سني 15'), 'مفيش'); has(await c.say('سني 15'), 'تمام'); has(await c.say('دلوقتي سني 25'), 'مندوب مبيعات', 'كاشير'); }
+  { const c = await at({ jobs: [[young, job(6, { titleAr: 'عامل تعبئة' }, { ageMin: 16 })]] }); has(await c.say('انا سني 17 وعايز رقم 2'), YOUNG); assert.equal(chosen(c), undefined, 'the ad takes them, the subscription does not'); }
+  { const c = await at({ jobs: [[young, open], [young, open]] }); has(await c.say('سني 15'), YOUNG); assert.deepEqual(c.state.guided!.seen, [], 'what they saw may come back'); has(await c.say('سني 15'), YOUNG); has(await c.say('دلوقتي سني 25'), 'مندوب مبيعات', 'كاشير'); }
   // In the middle of the questions, in several lines at once, and after a month was picked for the first job.
   { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); priced(await c.say('سني 16 ادفع ازاي'), 'سني 16 ادفع ازاي'); assert.equal(chosen(c), undefined); }
   { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('3'); await c.say('سني 16'); priced(await c.say('ادفع ازاي'), 'old CV'); }
@@ -477,6 +481,41 @@ async function whoTheAdTakes() {
   { const c = await at(); const text = await c.say('عندي 16 سنة وعايز شغل'); priced(text, 'عندي 16 سنة وعايز شغل'); assert.equal(c.state.guided!.age, 16); }
   // The account is on their screen: nobody is sent back.
   { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('2'); await c.say('محمد حسن علي، المقطم، دبلوم تجارة'); has(await c.say('خلصت'), '250'); await c.say('سني 42'); assert.equal(chosen(c), 'v1'); }
+  // #185: under 18 nothing is sold, wherever they say it, and no reminder follows them. A greeting is answered, a person is reached, a thank you ends it.
+  for (const path of [[], ['1'], ['1', 'نبدأ'], ['1', 'نبدأ', '1', 'محمد حسن علي'], ['1', 'الباقات']]) for (const said of ['سني 17', 'انا عمري 16 سنة ينفع اشترك؟']) {
+    const c = await at(); for (const step of path) await c.say(step);
+    has(await c.say(said), YOUNG); assert.equal(chosen(c), undefined); assert.equal(c.state.guided!.jobs, undefined); assert.equal(c.state.guided!.nudge ?? null, null);
+    for (const more of ['1', '2', 'عايز اشترك', 'الاشتراك بكام', 'ادفع ازاي', 'نبدأ', 'عايز شغل كاشير في الجيزة', 'طب ليه']) { const text = await c.say(more); priced(text, more); has(text, YOUNG); }
+    lacks(await c.say('تمام شكرا'), '250', 'اكتب رقمها'); c.wait(30 * 3_600_000); assert.equal(await c.tick(), '');
+    const older = await c.say('لا قصدي سني 25'); lacks(older, YOUNG); has(older, 'اكتب رقمها');
+  }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); has(await c.say('16'), YOUNG); assert.equal(chosen(c), undefined); }
+  // The review of Dec 29: at the age question with the payment in it, below 14, in other words, and what is no age of theirs.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); const text = await c.say('أنا عندي 17 سنة، ادفع ازاي؟'); priced(text, 'the age question'); has(text, YOUNG); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); priced(await c.say('17 وعايز ادفع ازاي'), '17 وعايز ادفع ازاي'); }
+  for (const said of ['سني 13 ادفع ازاي', 'انا ١٧ سنة وعايز ادفع ازاي', 'عمري 12 سنة', 'والدي عنده 45 سنة وانا 16 سنة', 'سني 17، انتوا شركة حقيقية؟ ادفع ازاي؟']) { const c = await at(); await c.say('1'); const text = await c.say(said); priced(text, said); has(text, YOUNG); }
+  { const c = await at(); await c.say('سني 17'); for (const said of ['والدي عنده 45 سنة', 'اخويا 25 سنة هو اللي هيدفع', 'ادفع ازاي']) { const text = await c.say(said); priced(text, said); has(text, YOUNG); } }
+  for (const said of ['عندي بنت في سن 17 سنة وعايزة شغل من البيت', 'اشتغلت من سن 16 سنة وعمري 32 سنة', 'الشغل من سن 17 سنة؟']) { const c = await at(); lacks(await c.say(said), YOUNG); }
+  // The same age again, our own «18» said back to us, and in the middle of the questions: none of them opens the price.
+  { const c = await at(); await c.say('سني 17'); for (const said of ['17 سنة', '١٧ سنة وعندي خبرة سنتين', 'هو لازم 18 سنة؟', '١٨ إلا شهرين', '١٨ السنة الجاية', '1', 'ادفع ازاي']) { const text = await c.say(said); priced(text, said); has(text, YOUNG); } lacks(await c.say('35 سنة وعندي بنت'), YOUNG); }
+  for (const said of ['أنا عندي ١٧، أدفع إزاي؟', 'انا عندي 17 سنة ادفع ازاي', 'انا 17 سنة ومعنديش خبرة ادفع ازاي؟', 'أنا عندي 13 سنة، ادفع ازاي؟']) { const c = await at(); await c.say('1'); priced(await c.say(said), said); const q = await at(); await q.say('1'); await q.say('نبدأ'); await q.say('1'); priced(await q.say(said), 'the name question: ' + said); }
+  { const c = await at(); const text = await c.say('بدأت شغل وأنا 16 سنة ودلوقتي عندي 30 سنة'); lacks(text, YOUNG); assert.equal(c.state.guided!.age, 30); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); lacks(await c.say('17 سنة خبرة في المبيعات'), YOUNG); }
+  // Who we are and where their data goes are still answered, with the line under it and no price.
+  { const c = await at(); await c.say('سني 17'); const text = await c.say('انتوا شركة حقيقية؟'); has(text, 'مساعد الوظايف من CVeeez', YOUNG); priced(text, 'trust'); }
+  // An age under a picture counts from the next message on.
+  { const c = await at(); await c.send('image', 'سني 17'); const text = await c.say('1'); priced(text, 'a caption'); has(text, YOUNG); }
+  // Years of work taken for an age: they say so, and the search is back.
+  { const c = await at(); has(await c.say('عندي 16 سنة'), YOUNG); lacks(await c.say('لا قصدي خبرة 16 سنة'), YOUNG); }
+  // One age for both kinds of chat: an old CV brought them to the card, and the payment comes after it.
+  { const old = { track: 'sales', roleIds: ['sales_rep'], years: 2, cityText: 'القاهرة', governorate: 'cairo', metro: null, gender: null, militaryStatus: null, nationality: null, certificates: [], skills: [], currentEmployer: null, summaryAr: 'مندوب مبيعات', facts: [] };
+    const c = await at({ profile: old } as unknown as ChatConfig); await c.say('1'); await c.say('نبدأ'); await c.say('3'); await c.send('pdf'); assert.equal(c.state.stage, 'card'); await c.say('سني 17'); for (const said of ['ادفع ازاي', '1', 'صح', 'ادفع ازاي']) priced(await c.say(said), 'the card: ' + said); }
+  // The other answers of the same message stay.
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); await c.say('محمد حسن علي'); has(await c.say('17\nشبرا القاهرة\nبكالوريوس تجارة'), YOUNG); has(c.state.guided!.cv!.home!, 'شبرا'); has(c.state.guided!.cv!.education!, 'تجارة'); lacks(await c.say('لا سني 25'), YOUNG); }
+  { const c = await at(); await c.say('1'); await c.say('نبدأ'); await c.say('1'); has(await c.say('محمد حسن علي\n17 سنة\nشبرا القاهرة\nثانوية عامة'), YOUNG); assert.equal(c.state.guided!.cv!.name, 'محمد حسن علي'); has(c.state.guided!.cv!.home!, 'شبرا'); has(c.state.guided!.cv!.education!, 'ثانوية'); }
+  { const c = await at({ voice: () => 'انا محمد حسن عمري 16 سنة ومعايا دبلوم' }); await c.say('1'); await c.say('نبدأ'); await c.say('2'); has(await c.send('voice'), YOUNG); assert.equal(c.state.guided!.cv!.notes?.length, 1, 'the words of the voice note are kept'); }
+  { const c = await at(); await c.say('سني 18'); await c.say('2'); assert.equal(chosen(c) !== undefined || c.state.guided!.step === 'jobs', true); }
+  { const c = await at(); await c.say('سني 17'); const text = await c.say('عايز اكلم موظف'); lacks(text, YOUNG); priced(text, 'a person'); assert.match(text, /للفريق/u, 'a person is still reached'); }
   console.log('✓ nobody gets the price of a job whose ad does not take them');
 }
 
