@@ -11,11 +11,14 @@
 import { Timestamp, type DocumentData, type Firestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 
+import { parseGatewaySessions } from '../sanad/gateway/config';
+
 export const FEED_CHANNELS = {
   cveeez: 'whatsapp_conversations',
   promptmaster: 'sales_whatsapp_conversations',
   messenger: 'messenger_conversations',
   gateway: 'gateway_conversations',
+  gateway_team: 'gateway_conversations',
 } as const;
 export type FeedChannel = keyof typeof FEED_CHANNELS;
 export const isFeedChannel = (v: string): v is FeedChannel => Object.prototype.hasOwnProperty.call(FEED_CHANNELS, v);
@@ -59,7 +62,7 @@ export class ChannelFeed {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   closed = false;
 
-  constructor(private readonly db: () => Firestore, readonly collection: string, private readonly onClose: () => void) {}
+  constructor(private readonly db: () => Firestore, readonly collection: string, private readonly onClose: () => void, private readonly channel: string = collection) {}
 
   private start(): Promise<void> {
     if (this.ready) return this.ready;
@@ -69,8 +72,12 @@ export class ChannelFeed {
     timeout.unref?.();
     let first = true;
     try {
-      this.unsubscribe = this.db().collection(this.collection)
-        .orderBy('lastMessageAt', 'desc').limit(FEED_LIMIT)
+      let query = this.db().collection(this.collection).orderBy('lastMessageAt', 'desc');
+      if (this.channel === 'gateway_team') {
+        const sessions = [...parseGatewaySessions()];
+        if (sessions.length) query = query.where('channelNumberId', 'not-in', sessions);
+      }
+      this.unsubscribe = query.limit(FEED_LIMIT)
         .onSnapshot((snapshot) => {
           if (this.closed) return;
           const changes: FeedChange[] = snapshot.docChanges().map((change) => {
@@ -106,7 +113,7 @@ export class ChannelFeed {
   close(error?: Error) {
     if (this.closed) return;
     this.closed = true;
-    if (error) console.error('[inbox-feed] ' + this.collection + ' listener failed', error);
+    if (error) console.error('[inbox-feed] ' + this.channel + ' listener failed', error);
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -161,11 +168,12 @@ const holder = globalThis as unknown as Record<symbol, Map<string, ChannelFeed> 
 const feeds: Map<string, ChannelFeed> = holder[REGISTRY] ??= new Map();
 
 export function inboxFeed(db: () => Firestore, channel: FeedChannel): ChannelFeed {
-  const collection = FEED_CHANNELS[channel];
-  let feed = feeds.get(collection);
+  let feed = feeds.get(channel);
   if (!feed || feed.closed) {
-    const created: ChannelFeed = new ChannelFeed(db, collection, () => { if (feeds.get(collection) === created) feeds.delete(collection); });
-    feeds.set(collection, feed = created);
+    const created: ChannelFeed = new ChannelFeed(db, FEED_CHANNELS[channel], () => {
+      if (feeds.get(channel) === created) feeds.delete(channel);
+    }, channel);
+    feeds.set(channel, feed = created);
   }
   return feed;
 }

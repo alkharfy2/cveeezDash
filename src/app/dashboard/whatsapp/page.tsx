@@ -1,8 +1,8 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 import { meterSnapshot } from '@/lib/read-meter-client';
-import { listenRecentConversations, type FeedView } from '@/lib/inbox/feed-client';
-import { currentOwnerLabel } from '@/lib/inbox/current-owner';
+import { listenRecentConversations, subscribeOptionalInboxFeed, type FeedView } from '@/lib/inbox/feed-client';
+import { currentOwnerLabel, isSanadHandling } from '@/lib/inbox/current-owner';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
@@ -187,6 +187,7 @@ export default function WhatsAppInboxPage() {
   const [salesConversations, setSalesConversations] = useState<ConversationItem[]>([]);
   const [messengerConversations, setMessengerConversations] = useState<ConversationItem[]>([]);
   const [gatewayConversations, setGatewayConversations] = useState<ConversationItem[]>([]);
+  const [gatewayTeamConversations, setGatewayTeamConversations] = useState<ConversationItem[]>([]);
   const [convsLoading, setConvsLoading] = useState(true);
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
@@ -201,6 +202,14 @@ export default function WhatsAppInboxPage() {
   const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
   // Month filter (web only — null = all/recent, "YYYY-MM" = specific month)
   const [monthFilter, setMonthFilter] = useState<string | null>(null);
+  const [hideSanad, setHideSanad] = useState(false);
+  useEffect(() => {
+    try { setHideSanad(localStorage.getItem('inbox_hide_sanad') === 'true'); } catch { /* storage unavailable */ }
+  }, []);
+  const onHideSanadChange = useCallback((hide: boolean) => {
+    setHideSanad(hide);
+    try { localStorage.setItem('inbox_hide_sanad', String(hide)); } catch { /* session only */ }
+  }, []);
   // Moderator-only: when on, show only conversations assigned to me + unassigned.
   // Defaults OFF — deliberately. An earlier version defaulted it ON to cut the
   // ~1,450-thread list down, but with the scoped listeners disabled (see scopeToMe
@@ -704,6 +713,33 @@ export default function WhatsAppInboxPage() {
     return () => unsub();
   }, [firestore, monthFilter, userLoading]);
 
+  // Keep the open gateway conversation fresh, preferring the main listener on overlap.
+  useEffect(function refreshOpenGatewayConversation() {
+    const [id, channel] = selectedConvRef.current?.split('|') ?? [];
+    if (channel !== 'gateway') return;
+    const updated = gatewayConversations.find(c => c.id === id) ?? gatewayTeamConversations.find(c => c.id === id);
+    if (updated && convSignature(updated) !== selectedSigRef.current) {
+      selectedSigRef.current = convSignature(updated);
+      setSelectedConv(updated);
+    }
+  }, [gatewayConversations, gatewayTeamConversations]);
+
+  useEffect(() => {
+    if (!firestore || userLoading || !hideSanad || monthFilter !== null) return;
+    const view = recentFeedView(isCompactClient(), monthFilter);
+    if (!view) return;
+    const teamMap = new Map<string, ConversationItem>();
+    const clear = () => setGatewayTeamConversations([]);
+    const unsubscribe = subscribeOptionalInboxFeed('gateway_team', view, snapshot => {
+      applySnapshot(teamMap, snapshot, 'gateway');
+      setGatewayTeamConversations([...teamMap.values()]);
+    }, clear);
+    return () => {
+      unsubscribe();
+      clear();
+    };
+  }, [firestore, userLoading, hideSanad, monthFilter]);
+
   // Real-time conversations listener (Gateway / WAHA) — doc id = `${session}__${phone}`, brand-tagged.
   useEffect(() => {
     if (!firestore) return;
@@ -740,18 +776,6 @@ export default function WhatsAppInboxPage() {
             setSelectedConv(target);
             setMobileShowChat(true);
             pendingConversationId.current = null;
-          }
-        }
-        // Keep the open gateway conversation fresh (match id AND channel).
-        const currentKey = selectedConvRef.current;
-        if (currentKey) {
-          const [cid, cch] = currentKey.split('|');
-          if (cch === 'gateway') {
-            const updated = convs.find((c) => c.id === cid);
-            if (updated && convSignature(updated) !== selectedSigRef.current) {
-              selectedSigRef.current = convSignature(updated);
-              setSelectedConv(updated);
-            }
           }
         }
       },
@@ -906,7 +930,8 @@ export default function WhatsAppInboxPage() {
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
     let merged = [...conversations, ...salesConversations, ...messengerConversations, ...gatewayConversations];
-    if (myConversations.length > 0 || searchResults.length > 0) {
+    const includeTeam = hideSanad && monthFilter === null && gatewayTeamConversations.length > 0;
+    if (includeTeam || myConversations.length > 0 || searchResults.length > 0) {
       // Live listener docs win on collision — they are fresher and carry every field.
       const seen = new Set(merged.map((c) => `${c.id}|${c.channel}`));
       const add = (c: ConversationItem) => {
@@ -917,6 +942,7 @@ export default function WhatsAppInboxPage() {
       };
       // محادثات المودريتور نفسه اللي وقعت بره نافذة الأحدث.
       myConversations.forEach(add);
+      if (includeTeam) gatewayTeamConversations.forEach(add);
       // Server hits fill the gaps the recency window can't cover.
       searchResults.forEach(add);
     }
@@ -926,6 +952,7 @@ export default function WhatsAppInboxPage() {
     }
     // أرشفة بدل مسح (أكتوبر 2026): المؤرشفة بتتخبى لحد ما العميل يبعت تاني؛ البحث بالرقم بيلاقيها.
     if (!isPhoneLookup) {
+      if (hideSanad) merged = merged.filter(c => !isSanadHandling(c));
       merged = merged.filter(c => !isHiddenByArchive(c as Parameters<typeof isHiddenByArchive>[0]));
     }
     // Per-brand access (Phase-6): a brand-scoped moderator sees ONLY their allowed brands (official +
@@ -975,7 +1002,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, myConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults, registry]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, gatewayTeamConversations, hideSanad, monthFilter, myConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults, registry]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -1176,6 +1203,8 @@ export default function WhatsAppInboxPage() {
           userRole={userRole}
           currentChannel={channelFilter !== 'all' ? channelFilter : 'cveeez'}
           onNewConversation={handleNewConversation}
+          hideSanad={hideSanad}
+          onHideSanadChange={onHideSanadChange}
           monthFilter={monthFilter}
           onMonthFilterChange={setMonthFilter}
           mineOnly={myConvsOnly}

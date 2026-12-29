@@ -14,6 +14,7 @@ import { Capacitor } from '@capacitor/core';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { resolveBrand } from '@/lib/gateway/brands';
+import { hasBought, type PipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 import { isCoverageView, visibilityReason, type OwnableConversation } from '@/lib/whatsapp/ownership';
@@ -90,6 +91,7 @@ export interface ConversationItem {
   ownerModerator?: string;
   ownerModeratorName?: string;
   ownerLocked?: boolean;
+  stageOverride?: PipelineStage | null;
   /** اتحوّلت من مين (يدوي أو تلقائي بعد خروج صاحبها). */
   transferredFrom?: string;
   transferredFromName?: string;
@@ -113,6 +115,8 @@ interface ConversationListProps {
   onSearchChange: (query: string) => void;
   onSelect: (conversation: ConversationItem) => void;
   channelFilter?: 'all' | WhatsAppChannel;
+  hideSanad?: boolean;
+  onHideSanadChange?: (hide: boolean) => void;
   onChannelFilterChange?: (filter: 'all' | WhatsAppChannel) => void;
   userId?: string;
   /** لازم مع `userId` عشان الصف يحسب سبب الظهور ويرسم شارة «تغطية». */
@@ -192,8 +196,6 @@ const TAG_EMOJI: Record<string, string> = {
 // Static literals so Tailwind's purge keeps them.
 const ROW_TINT: Array<{ tag: string; cls: string }> = [
   { tag: 'bad_client', cls: 'bg-slate-100 dark:bg-slate-800/40 hover:bg-slate-200 dark:hover:bg-slate-800/60' },
-  { tag: 'purchased', cls: 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30' },
-  { tag: 'completed', cls: 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30' },
   { tag: 'urgent', cls: 'bg-red-50 dark:bg-red-900/15 hover:bg-red-100 dark:hover:bg-red-900/25' },
   { tag: 'vip', cls: 'bg-amber-50 dark:bg-amber-900/15 hover:bg-amber-100 dark:hover:bg-amber-900/25' },
   { tag: 'support', cls: 'bg-blue-50 dark:bg-blue-900/15 hover:bg-blue-100 dark:hover:bg-blue-900/25' },
@@ -300,6 +302,8 @@ function ConversationListImpl({
   onSelect,
   channelFilter,
   onChannelFilterChange,
+  hideSanad = false,
+  onHideSanadChange,
   userId,
   userRole,
   currentChannel,
@@ -453,7 +457,7 @@ function ConversationListImpl({
       result = result.filter(c => c.channelNumberId === selectedNumberId);
     }
     if (activeTag) {
-      result = result.filter(c => c.tags?.includes(activeTag));
+      result = result.filter(c => c.tags?.includes(activeTag) || (activeTag === 'purchased' && hasBought(c)));
     }
     if (activeStatus) {
       result = result.filter(c => c.status === activeStatus);
@@ -466,7 +470,7 @@ function ConversationListImpl({
       // haven't paid yet — work these first.
       result = result.filter(c =>
         (c.clientClassification === 'hot' || c.clientClassification === 'urgent') &&
-        !c.tags?.includes('purchased') && !c.tags?.includes('completed'));
+        !hasBought(c) && !c.tags?.includes('purchased') && !c.tags?.includes('completed'));
     }
     if (unreadOnly) {
       result = result.filter(c => c.unreadCount > 0);
@@ -493,7 +497,7 @@ function ConversationListImpl({
     setVisibleCount(PAGE_SIZE);
     // Mirrors the `filtered` memo's inputs — selectedNumberId and gatewayNumbers were
     // missing, so switching gateway number kept a paged-in count from the old result set.
-  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, escalatedOnly, channelFilter, mineOnly, monthFilter, selectedNumberId, gatewayNumbers]);
+  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, escalatedOnly, channelFilter, hideSanad, mineOnly, monthFilter, selectedNumberId, gatewayNumbers]);
 
   // Reveal the next page slightly before the sentinel is actually reached.
   //
@@ -539,7 +543,7 @@ function ConversationListImpl({
   // Whether any filter is active (used to hint user that filters are applied when
   // collapsed). Includes the parent-owned mineOnly + moderator filters, which were
   // silently filtering the list with no "filters active" indicator.
-  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || hotNotPurchased || unreadOnly || escalatedOnly ||
+  const hasActiveFilter = hideSanad || !!activeTag || !!activeStatus || !!activeClassification || hotNotPurchased || unreadOnly || escalatedOnly ||
     (channelFilter && channelFilter !== 'all') || !!monthFilter ||
     mineOnly || !!selectedModeratorId;
 
@@ -553,6 +557,7 @@ function ConversationListImpl({
     setEscalatedOnly(false);
     setShowMoreTags(false);
     onChannelFilterChange?.('all');
+    onHideSanadChange?.(false);
     onMonthFilterChange?.(null);
     onMineOnlyChange?.(false);
     onSelectedModeratorChange?.(null);
@@ -722,6 +727,21 @@ function ConversationListImpl({
                 {ch.label}
               </button>
             ))}
+            {onHideSanadChange && (
+              <button
+                aria-pressed={hideSanad}
+                title="إخفاء المحادثات اللي سند ماسكها — اللي اتحوّلت لموظف بتفضل ظاهرة"
+                onClick={() => onHideSanadChange(!hideSanad)}
+                className={cn(
+                  'px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors',
+                  hideSanad
+                    ? 'border-primary bg-primary text-primary-foreground font-bold'
+                    : 'border-border text-text-muted hover:bg-muted/60 hover:text-foreground'
+                )}
+              >
+                بدون سند
+              </button>
+            )}
           </div>
         )}
 
@@ -992,6 +1012,8 @@ function ConversationListImpl({
         ) : (
           <div className="divide-y divide-border">
             {filtered.slice(0, visibleCount).map((conv) => {
+              const bought = hasBought(conv);
+              const selected = selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel);
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
               // Gateway rows show the BRAND badge (name + color) + a 🔗 gateway marker + the number.
               const gwBrand = conv.channel === 'gateway' ? resolveBrand(conv.brandId || 'unknown', gatewayBrands) : null;
@@ -1005,7 +1027,7 @@ function ConversationListImpl({
                 key={conv.id + (conv.channel || '')}
                 role="button"
                 tabIndex={0}
-                aria-current={selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) ? 'true' : undefined}
+                aria-current={selected ? 'true' : undefined}
                 onClick={() => onSelect(conv)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(conv); }
@@ -1016,10 +1038,20 @@ function ConversationListImpl({
                   // Perf: browser skips layout/paint for off-screen rows
                   // (near-virtualization, zero JS); intrinsic-size ~72px keeps the
                   // scrollbar stable; falls back to normal where unsupported.
-                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors hover:bg-muted/40 border-b border-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
-                  rowTint(conv.tags),
-                  selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-primary/10 ring-1 ring-inset ring-primary/30 hover:bg-primary/10',
-                  chConfig && `border-s-[3px] ${chConfig.borderColor}`
+                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors border-b border-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
+                  bought ? [
+                    // «!»: the list's divide-border rule recolours every row border but the first one.
+                    'border-s-[8px] !border-s-red-600 bg-gradient-to-l ltr:bg-gradient-to-r from-red-300 via-orange-200 to-amber-200',
+                    'hover:from-red-400 hover:via-orange-300 hover:to-amber-300',
+                    'dark:from-red-700 dark:via-orange-800 dark:to-amber-700',
+                    'dark:hover:from-red-600 dark:hover:via-orange-700 dark:hover:to-amber-600 dark:!border-s-red-500',
+                    selected && 'ring-[3px] ring-inset ring-red-600 dark:ring-white',
+                  ] : [
+                    'hover:bg-muted/40',
+                    rowTint(conv.tags),
+                    selected && 'bg-primary/10 ring-1 ring-inset ring-primary/30 hover:bg-primary/10',
+                    chConfig && `border-s-[3px] ${chConfig.borderColor}`,
+                  ]
                 )}
               >
                 {/* Avatar — brand-hued fill with a per-contact shade (who + which brand);
@@ -1051,7 +1083,7 @@ function ConversationListImpl({
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className={cn(
                         'font-medium text-sm text-foreground truncate',
-                        conv.unreadCount > 0 && 'font-bold'
+                        bought ? 'font-extrabold' : conv.unreadCount > 0 && 'font-bold'
                       )}>
                         {conv.clientName || conv.clientPhone || (conv.clientUsername ? `@${conv.clientUsername}` : '—')}
                       </span>
@@ -1091,7 +1123,8 @@ function ConversationListImpl({
                           return (
                             <span className={cn(
                               'text-[11px] shrink-0 font-medium tabular-nums',
-                              conv.unreadCount > 0 ? 'text-primary font-semibold' : 'text-text-muted'
+                              conv.unreadCount > 0 ? 'text-primary font-semibold' : 'text-text-muted',
+                              bought && 'text-foreground font-semibold'
                             )}>
                               {formatTime(conv.lastMessageAt)}
                             </span>
@@ -1099,7 +1132,7 @@ function ConversationListImpl({
                         }
                         return (
                           <span
-                            className={cn('text-[10px] px-1.5 py-0.5 rounded-md font-bold tabular-nums shrink-0 bg-danger/10 text-danger border border-danger/20', waiting.className)}
+                            className={cn('text-[10px] px-1.5 py-0.5 rounded-md font-bold tabular-nums shrink-0 bg-danger/10 text-danger border border-danger/20', waiting.className, bought && 'bg-surface')}
                             title={`العميل مستني رد من ${waiting.label}`}
                           >
                             ⏱ {waiting.label}
@@ -1111,7 +1144,8 @@ function ConversationListImpl({
                   <div className="flex items-center gap-2 mt-1">
                     <p className={cn(
                       'text-xs truncate leading-snug w-full',
-                      conv.unreadCount > 0 ? 'text-foreground font-semibold' : 'text-text-muted'
+                      conv.unreadCount > 0 ? 'text-foreground font-semibold' : 'text-text-muted',
+                      bought && 'text-foreground'
                     )}>
                       {conv.lastMessageDirection === 'outbound' && (
                         <span className="text-primary font-semibold">← </span>
@@ -1120,13 +1154,18 @@ function ConversationListImpl({
                     </p>
                   </div>
                   <div className="flex items-center gap-1 mt-1.5 flex-wrap">
+                    {bought && (
+                      <span className="shrink-0 rounded-md bg-red-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                        ✅ اشترى
+                      </span>
+                    )}
                     {/* التغطية: المودريتور بيشوف محادثة **مش بتاعته** عشان العميل مستني.
                         من غير الشارة دي كان بيرد على عميل حد تاني وهو فاكرها بتاعته —
                         وده اللي المالك شافه: «رسايل مودريتور بتاعت حد بتظهر لحد تاني».
                         الاسم جنبها مقصود: اللي بيغطّي محتاج يعرف يرجّع لمين. */}
                     {coverage && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-warning/10 text-warning border border-warning/20 shadow-sm"
+                        className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-warning/10 text-warning border border-warning/20 shadow-sm', bought && 'bg-surface')}
                         title={`تغطية — المحادثة دي بتاعة ${conv.ownerModeratorName || conv.assignedModeratorName || 'زميل'}، ظاهرة لك عشان العميل مستني رد. الملكية والعمولة بتفضل لصاحبها.`}
                       >
                         🤝 تغطية
@@ -1136,7 +1175,7 @@ function ConversationListImpl({
                         معلومة مهمة — العميل طلب بني آدم أو الـAI وقف عن الرد. */}
                     {conv.escalated && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-danger/10 text-danger border border-danger/20 shadow-sm"
+                        className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-danger/10 text-danger border border-danger/20 shadow-sm', bought && 'bg-surface')}
                         title="متصعّدة — العميل محتاج موظف بشري والـ AI واقف عن الرد"
                       >
                         ⚠️ متصعّدة
@@ -1150,6 +1189,7 @@ function ConversationListImpl({
                         coverage
                           ? 'text-warning font-medium'
                           : 'text-info',
+                        bought && 'text-foreground',
                       )}>
                         ← {conv.assignedModeratorName}
                       </p>
@@ -1171,7 +1211,7 @@ function ConversationListImpl({
                       </span>
                     )}
                     {(conv.hasPaymentScreenshot || conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && (
-                      <span className="flex items-center gap-0.5 text-[9.5px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
+                      <span className={cn('flex items-center gap-0.5 text-[9.5px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary', bought && 'bg-surface')} title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
                         <Banknote className="h-3 w-3 text-primary" />
                         {conv.lastPaymentAmount && <span>{conv.lastPaymentAmount}</span>}
                       </span>
@@ -1191,6 +1231,7 @@ function ConversationListImpl({
                         conv.clientClassification === 'warm' && 'bg-warning/10 text-warning border-warning',
                         conv.clientClassification === 'cold' && 'bg-info/10 text-info border-info',
                         conv.clientClassification === 'urgent' && 'bg-primary/10 text-primary border-primary',
+                        bought && 'bg-surface',
                       )}>
                         {conv.clientClassification === 'hot' ? '🔥 ساخن' : conv.clientClassification === 'warm' ? '🟡 دافئ' : conv.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
                       </span>
