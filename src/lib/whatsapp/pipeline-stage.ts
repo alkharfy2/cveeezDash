@@ -59,6 +59,12 @@ export interface StageableConversation {
   stageOverride?: PipelineStage | null;
 }
 
+// Registering a sale locks the owner but usually leaves the purchase tag unset.
+export function hasBought(c: StageableConversation): boolean {
+  return c.stageOverride !== 'lost' &&
+    (c.ownerLocked === true || !!c.tags?.includes('purchased') || !!c.tags?.includes('completed'));
+}
+
 function toMs(v: unknown): number {
   if (!v) return 0;
   if (typeof v === 'number') return v;

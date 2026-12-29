@@ -8,12 +8,12 @@
 // It hands the page snapshot-shaped objects, so the page's existing handlers (applySnapshot,
 // deep links, selected-conversation refresh) work unchanged.
 //
-// Safety net: if the feed is switched off (INBOX_FEED=off) or keeps failing, every subscriber
+// Safety net: if the feed is switched off (INBOX_FEED=off) or keeps failing, each main channel
 // goes back to its direct Firestore listener — the inbox never goes blank because of the feed.
 import { onSnapshot, Timestamp, type Query, type QuerySnapshot } from 'firebase/firestore';
 import { apiFetch } from '@/lib/api-client';
 
-export type FeedChannel = 'cveeez' | 'promptmaster' | 'messenger' | 'gateway';
+export type FeedChannel = 'cveeez' | 'promptmaster' | 'messenger' | 'gateway' | 'gateway_team';
 type Doc = Record<string, unknown>;
 type Change = { type: 'added' | 'modified' | 'removed'; doc: { id: string; data(): Doc } };
 type WireChange = { type: string; id: string; data?: Doc };
@@ -102,12 +102,26 @@ function disable() {
   stopStream();
   const subs = [...channels.values()].flatMap((s) => [...s.subscribers]);
   channels.clear();
+  failSubscribers(subs);
+}
+
+function failSubscribers(subs: Subscriber[]) {
   for (const sub of subs) {
     // Clear what the feed showed first, so the direct listener starts from an empty list.
     if (sub.shown.size) sub.next(snapshot([...sub.shown.keys()].map(removal)));
     sub.shown = new Map();
     sub.fail();
   }
+}
+
+function dropTeamFeed() {
+  const team = channels.get('gateway_team');
+  if (!team) return;
+  channels.delete('gateway_team');
+  const subs = [...team.subscribers];
+  team.subscribers.clear();
+  failSubscribers(subs);
+  if (team.epoch) restartStream();
 }
 
 const isPermanent = (error: unknown) => (error as { permanent?: boolean }).permanent === true;
@@ -175,7 +189,18 @@ async function reloadChannel(channel: FeedChannel) {
   try {
     await loadFull(channel);
   } catch (error) {
-    if (isPermanent(error) || ++channelState.failures >= MAX_FAILURES) return disable();
+    if (channels.get(channel) !== channelState || !channelState.subscribers.size) return;
+    if (isPermanent(error)) return disable();
+    if (++channelState.failures >= MAX_FAILURES) {
+      return channel === 'gateway_team' ? dropTeamFeed() : disable();
+    }
+    // An initial failure has no epoch to resume. Retry independently of the live stream.
+    if (channel === 'gateway_team') {
+      setTimeout(() => {
+        if (channels.get(channel) === channelState) void reloadChannel(channel);
+      }, 2_000 * channelState.failures);
+      return;
+    }
   }
   restartStream(channelState.failures ? 2_000 * channelState.failures : 100);
 }
@@ -225,7 +250,13 @@ async function connect() {
   if (controller.signal.aborted || reconnectTimer) return;
   // The server ends every stream after a few minutes: resume at once. Errors back off.
   if (healthy) restartStream(0);
-  else if (++streamFailures >= MAX_FAILURES) disable();
+  else if (++streamFailures >= MAX_FAILURES) {
+    // Retry a failing shared stream without the optional channel before falling back.
+    if (active.some(([channel]) => channel === 'gateway_team')) {
+      streamFailures = 0;
+      dropTeamFeed();
+    } else disable();
+  }
   else restartStream(Math.min(30_000, 1_000 * 2 ** streamFailures));
 }
 
@@ -239,7 +270,9 @@ export function subscribeInboxFeed(channel: FeedChannel, view: FeedView, next: (
   if (channelState.epoch && !widerThanLoaded) {
     // Show what we kept right away; the stream replays anything missed since.
     queueMicrotask(() => { if (channelState.subscribers.has(sub)) emit(channelState, sub, true); });
-    if (!stream && !reconnectTimer) restartStream();
+    if (channel === 'gateway_team' || (!stream && !reconnectTimer)) restartStream();
+  } else if (channel === 'gateway_team') {
+    if (!channelState.loading) void reloadChannel(channel);
   } else {
     loadFull(channel).then(() => restartStream(), (error) => {
       if (isPermanent(error) || ++channelState.failures >= MAX_FAILURES) disable();
@@ -248,10 +281,19 @@ export function subscribeInboxFeed(channel: FeedChannel, view: FeedView, next: (
   }
   return () => {
     channelState.subscribers.delete(sub);
+    if (channel === 'gateway_team' && !channelState.subscribers.size && channels.get(channel) === channelState) {
+      dropTeamFeed();
+    }
     if ([...channels.values()].some((s) => s.subscribers.size)) return;
     stopStream();
     retainTimer = setTimeout(() => { channels.clear(); retainTimer = null; }, RETAIN_MS);
   };
+}
+
+/** Extra rows only while the shared feed is available. No direct Firestore listener. */
+export function subscribeOptionalInboxFeed(channel: 'gateway_team', view: FeedView, next: Subscriber['next'], fail: () => void): () => void {
+  if (Date.now() < disabledUntil) return () => {};
+  return subscribeInboxFeed(channel, view, next, fail);
 }
 
 /**
